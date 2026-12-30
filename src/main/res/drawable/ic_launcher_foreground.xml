@@ -1,0 +1,72 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Four sculpted optical aperture ring arcs inside the 66dp adaptive safe zone -->
+    <!-- Top Arc -->
+    <path
+        android:fillColor="#F6F4FF"
+        android:pathData="M34.2,32.6 A27.5,27.5 0 0,1 69.8,31.2 L62.1,39.4 A16.5,16.5 0 0,0 41.8,40.3 Z" />
+    <path
+        android:fillColor="#DDD9F0"
+        android:pathData="M41.8,40.3 A16.5,16.5 0 0,1 62.1,39.4 L60.2,41.4 A13.9,13.9 0 0,0 43.7,42.2 Z" />
+
+    <!-- Right Arc -->
+    <path
+        android:fillColor="#F6F4FF"
+        android:pathData="M75.5,41.6 A27.5,27.5 0 0,1 74.1,72.9 L65.9,64.8 A16.5,16.5 0 0,0 67.3,47.8 Z" />
+    <path
+        android:fillColor="#DDD9F0"
+        android:pathData="M67.3,47.8 A16.5,16.5 0 0,1 65.9,64.8 L64.1,63.0 A13.9,13.9 0 0,0 65.3,49.4 Z" />
+
+    <!-- Bottom Arc -->
+    <path
+        android:fillColor="#F6F4FF"
+        android:pathData="M70.9,76.0 A27.5,27.5 0 0,1 36.1,75.4 L44.1,67.3 A16.5,16.5 0 0,0 63.0,67.7 Z" />
+    <path
+        android:fillColor="#DDD9F0"
+        android:pathData="M63.0,67.7 A16.5,16.5 0 0,1 44.1,67.3 L45.9,65.5 A13.9,13.9 0 0,0 61.3,65.8 Z" />
+
+    <!-- Left Arc -->
+    <path
+        android:fillColor="#F6F4FF"
+        android:pathData="M32.8,72.2 A27.5,27.5 0 0,1 31.1,35.8 L39.1,43.8 A16.5,16.5 0 0,0 40.8,64.1 Z" />
+    <path
+        android:fillColor="#DDD9F0"
+        android:pathData="M40.8,64.1 A16.5,16.5 0 0,1 39.1,43.8 L40.9,45.6 A13.9,13.9 0 0,0 42.6,62.3 Z" />
+
+    <!-- Sleek two-facet autonomous cursor pointer cutting through the upper-right negative space -->
+    <!-- Upper-left facet (brighter periwinkle -> ice cyan) -->
+    <path android:pathData="M79.2,28.8 L42.4,54.0 L54.4,54.8 Z">
+        <aapt:attr name="android:fillColor">
+            <linearGradient
+                android:type="linear"
+                android:startX="42.4"
+                android:startY="54.0"
+                android:endX="79.2"
+                android:endY="28.8">
+                <item android:color="#8F9EFF" android:offset="0" />
+                <item android:color="#61C7FF" android:offset="0.58" />
+                <item android:color="#5CE1E6" android:offset="1" />
+            </linearGradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Lower-right facet (deeper indigo-blue -> cyan edge) -->
+    <path android:pathData="M79.2,28.8 L54.4,54.8 L55.0,66.8 Z">
+        <aapt:attr name="android:fillColor">
+            <linearGradient
+                android:type="linear"
+                android:startX="54.4"
+                android:startY="66.8"
+                android:endX="79.2"
+                android:endY="28.8">
+                <item android:color="#5A66F2" android:offset="0" />
+                <item android:color="#589CF7" android:offset="0.55" />
+                <item android:color="#39CBE0" android:offset="1" />
+            </linearGradient>
+        </aapt:attr>
+    </path>
+</vector>

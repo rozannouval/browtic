@@ -1,40 +1,47 @@
-# Browtic 0.2.0
+# Browtic 0.3.0
 
-Browser Android berbasis System WebView dengan beranda tanpa berita, tema Material 3 dan kontrol AI di kolom alamat serta menu ⋮. Versi uji ini memerlukan Android 9 atau lebih baru dan Android System WebView mutakhir.
+![Browtic Icon](docs/assets/browtic-icon-v0.3.png)
 
-## Coba langsung
+Browser **Agentic AI** Android modern yang dibangun ulang total menggunakan **Native Kotlin + Jetpack Compose Material 3 Expressive** dengan mesin eksekusi otonom multi-tab berbasis **Kotlin Coroutines**. Memerlukan Android 9+ dan Android System WebView mutakhir.
 
-1. Pasang APK uji. Versi 0.1 dan 0.2.0 memakai nama paket serta sertifikat uji yang sama. Jangan bagikan kunci penandatanganan.
-2. Buka **⋮ → Setelan → Tentang Browtic → Coba dua halaman soal**. Pilih **⋮ → Kerjakan soal**. Dua halaman ini menggunakan contoh lokal. Tidak perlu API key.
-3. Periksa kedua tab dan **⋮ → Hasil AI**. Demo mengisi kolom secara lokal. Di situs biasa, pengisian langsung perlu diaktifkan sendiri.
-4. Pilih **Setelan → Tampilan** untuk tema Sistem, Gelap atau Terang. Di **Privasi dan keamanan**, pilih apakah sesi berikutnya perlu membuka ulang URL dan grup tab. Isian formulir tidak dipulihkan.
-5. Gunakan tombol plus untuk membuka tab. Ketuk angka tab untuk mengelola tab. Beri nama grup yang sama untuk mengelompokkan beberapa tab.
+## Pembaruan Utama v0.3.0
 
-## Konfigurasi AI
+### 🤖 Live Autonomous Agentic AI (Bukan Sekadar Meninjau Hasil)
+- **Eksekusi Langsung di Layar:** Beri perintah seperti *"download anime kimetsu no yaiba di web otakudesu episode 12"* — agen langsung membuka situs, mengetik pencarian, menekan submit, masuk ke halaman detail/episode, menggulir, dan mengeklik tautan unduhan dengan **kursor & highlight animasi langsung di WebView**.
+- **Multitasking Paralel (Multi-Tab):** Untuk riset seperti *"carikan referensi banyak jurnal..."*, agen otomatis membuka beberapa tab riset secara paralel (Google Scholar, Semantic Scholar, arXiv, dll.), mengekstrak sumber, dan merangkum hasilnya lengkap dengan tautan.
+- **Indikator Multitasking Bergaya Gemini:** Saat satu atau lebih agen aktif bekerja di layar/latar belakang, **border ikon Tabs counter otomatis berputar dengan gradien warna-warni ala Gemini**.
+- **3 Mode Autopilot di Setelan:**
+  - **Tanya Dulu** — meminta persetujuan sebelum agen mulai berjalan.
+  - **Otomatis (Default)** — langsung jalan jika perintah jelas, meminta izin jika masih ragu/berisiko.
+  - **Turbo** — langsung eksekusi penuh tanpa dialog awal.
+- **Pengaman Cerdas:** Dialog konfirmasi tetap muncul sebelum setiap file diunduh (baik manual maupun lewat AI), dan agen otomatis dijeda saat menemui CAPTCHA, login, atau halaman pembayaran.
 
-Buka **⋮ → Setelan → Agentic AI → Tambah model**. Pilih Gemini, OpenAI, OpenRouter, Groq, Mistral atau endpoint HTTPS Chat Completions yang menerima Bearer token dan respons non-streaming. Masukkan ID dari akun Anda dan kunci untuk penyedia tersebut. Kunci dienkripsi menggunakan Android Keystore. Kunci tidak ditampilkan kembali. Saat mengedit, biarkan kosong untuk mempertahankannya apabila alamat endpoint sama. Hanya gunakan endpoint tepercaya.
+### 🧩 Pemindai & Pengerjaan Soal Universal + Ringkas Halaman
+- **Deteksi Lintas Framework (`agent_dom.js`):** Mendukung `<input type="radio/checkbox">`, `<select>`, `<textarea>`, `contenteditable` essay, **custom clickable `div`/`button` option cards (React/Vue/Tailwind)**, dan penulisan dengan event `input`/`change`/`click` asli agar terdeteksi framework modern.
+- **Auto-Submit Mati Secara Default:** Browtic mengisi jawaban dengan aman tanpa menekan Kirim/Selesai kecuali Anda mengaktifkan **Kirim / Submit soal otomatis** di **Setelan → Agentic AI**.
+- **Bug Ringkas Halaman Diperbaiki:** Elemen `<input type="password">` tersembunyi (modal login/header popup) tidak lagi memblokir pembacaan artikel.
 
-Model pertama otomatis dipakai untuk tiga tugas. Ubah pilihan utama dan cadangan per tugas di layar yang sama. Misalnya model Flash untuk navigasi, model cepat untuk membaca, model penalaran untuk soal. Cadangan dicoba untuk gangguan I/O dan HTTP 402, 404, 408, 429 atau 5xx. Model yang tidak mendukung format JSON yang diminta mungkin menghasilkan jawaban yang hanya dapat ditinjau di catatan. Setiap permintaan dapat berbiaya.
+### ✨ Redesign Total Material 3 Expressive (Android 17 Pixel / Chrome-feel)
+- **Native Jetpack Compose:** Menggantikan shell HTML/JS v0.2 yang kaku dengan animasi pegas organik, dynamic color (Material You), dan dukungan edge-to-edge penuh.
+- **Swipe-to-Close Tabs + Thumbnail Halaman Asli:** Kartu tab menampilkan pratinjau screenshot asli halaman web, border gradien Gemini saat dipakai AI, dan bisa ditutup dengan gestur geser samping (+ snackbar **Urungkan**).
+- **Geser Omnibox untuk Pindah Tab:** Geser kolom alamat ke kiri/kanan seperti Chrome untuk berpindah antar tab dengan haptic feedback.
+- **Shortcut Beranda Otomatis + Favicon Asli:** Dihitung otomatis dari frekuensi & kebaruan kunjungan Anda, lengkap dengan favicon asli situs yang di-cache lokal (tekan lama untuk Sematkan / Hapus).
+- **Download Manager In-App:** Menu **Download** membuka manajer unduhan langsung di dalam Browtic lengkap dengan progres bar, status, tombol Buka/Bagikan/Ulangi/Hapus, serta penerusan Cookie/User-Agent/Referer.
+- **Setelan Visual:** Setiap opsi **Mesin Telusur** dan **Penyedia AI** kini tampil dengan logo vektor masing-masing, plus kartu pratinjau visual tema **Sistem / Terang / Gelap**.
+- **Ikon Aplikasi Baru:** Simbol aperture optik presisi yang ditembus pointer navigasi otonom, lengkap dengan Adaptive Icon & Monochrome Themed Icon.
 
-- Kolom alamat biasa membuka URL atau mesin telusur terpilih. Ketuk bintang AI untuk memberi instruksi, misalnya “Buka GitHub dan Wikipedia dalam dua tab”. AI menyarankan alamat. Batas 1–5 tab. Periksa domain dan tautan. Opsi buka otomatis hanya berlaku untuk beranda HTTPS sederhana. Alamat lain memerlukan persetujuan.
-- Di halaman yang sedang dibuka, gunakan “Ringkas artikel ini” atau “Kerjakan semua soal” maupun perintah di ⋮. Pengenalan maksud memakai kata kunci. Agen dapat membuka alamat, meringkas dan menjawab soal teks. Tidak ada eksekusi kode dari model atau aksi pembayaran.
-- Matikan **Tampilkan proses AI** agar pembukaan tab AI tidak mengambil alih tab aktif. Ketuk indikator AI bergerak atau buka Hasil AI untuk melihat status dan menghentikan tugas. Tetap buka aplikasi selama pemrosesan. Tidak ada layanan latar belakang permanen. Izin mengirim data, login dan tinjauan alamat bisa memerlukan interaksi.
-- Izin AI berlaku per sesi, situs dan jenis tugas. Prompt, teks halaman atau teks soal dapat dikirim ke penyedia terpilih dan cadangan. Hindari data sensitif. Hasil hanya disimpan dalam memori. Pembatalan tidak menarik kembali permintaan yang sudah terkirim.
+## Mengapa Tanpa Rust?
+Bottleneck utama browser agentic di Android bukan komputasi berat sisi CPU, melainkan fluiditas UI sentuhan native, orkestrasi DOM WebView paralel, dan latensi API LLM. Kombinasi **Kotlin + Jetpack Compose + Coroutines** memberikan performa 60/120fps dan ukuran APK yang jauh lebih efisien tanpa kompleksitas JNI/Rust.
 
-## Pengisian dan batas situs
+## Pengujian & Build
 
-**Isi jawaban di situs** mati secara default. Jika diaktifkan, agen hanya menulis ke kontrol HTML kosong saat teks soal dan urutan pilihan masih cocok. Ia tidak mengeklik Kirim atau Berikutnya dan tidak memicu event input/change. Situs dapat membaca atau menyimpan perubahan sendiri. Beberapa framework bisa mengabaikan nilai yang diisi oleh skrip. Periksa langsung semua jawaban. Menyunting catatan Hasil AI tidak mengubah halaman.
+```bash
+# Tes DOM Universal & Autopilot (Playwright Edge/Chromium)
+npm install --legacy-peer-deps
+npm test
 
-Pemindai mendukung blok .que, .question, [data-question], fieldset dan sebagian listitem berisi kontrol. Batas 60 soal dan sekitar 21.000 karakter per halaman. Tautan halaman harus memakai asal dan path yang sama dengan parameter angka page, p atau halaman. Halaman dibuka dalam tab baru hingga batas 25 halaman dan 32 tab total. Halaman yang membutuhkan POST, tombol Next, iframe, diagram, rumus dan kontrol kustom dapat memerlukan interaksi manual. Deteksi CAPTCHA terbatas. Verifikasi dilakukan sendiri. Gunakan hanya pada materi dan situs yang mengizinkannya.
+# Unit Test JVM & Build APK v0.3.0
+./gradlew testDebugUnitTest assembleDebug
+```
 
-## Profil, privasi dan sistem
-
-Pemilih akun Google Android mengaitkan alamat akun perangkat dengan profil lokal. Histori dan bookmark terpisah per profil. Tidak ada autentikasi Google OAuth, sinkronisasi data Chrome, atau login otomatis ke layanan Google. Cookie dan konfigurasi model dipakai bersama di sesi biasa. Histori mencatat hingga 400 URL berbeda, bookmark hingga 300. Profil bukan pengamanan antar pengguna perangkat.
-
-Samaran menggunakan proses dan direktori WebView terpisah. Histori, bookmark, pemulihan tab, AI dan isi otomatis sistem tidak aktif. Cache, cookie dan penyimpanan web dibersihkan saat sesi ditutup dan dibuat ulang. Tutup semua tab samaran untuk mengakhiri sesi. File unduhan tetap berada di perangkat. Download menggunakan DownloadManager untuk tautan HTTPS langsung, tanpa penerusan cookie login. Tautan blob dan unduhan terautentikasi bisa gagal. Layanan isi otomatis, sandi, suara, akun dan browser default bergantung pada dukungan Android.
-
-## Build
-
-Gunakan JDK 17, Android SDK 36, Gradle Wrapper dan koneksi untuk mengambil dependensi Google Maven dan Maven Central. Di Windows, dari folder ini jalankan `gradlew.bat assembleDebug`. Untuk distribusi, siapkan signing key pribadi dan tanda tangani build release. ZIP tidak berisi kunci atau cache build. Build ulang dengan sertifikat lain tidak dapat dipasang di atas APK uji. APK terlampir dibuat dengan dependensi yang tersedia secara lokal. Gradle di paket sumber memakai repositori standar untuk mesin lain.
-
-Aset antarmuka sudah dibundel di src/main/assets. Untuk membangun ulang ikon dan font, gunakan Node.js, `npm install --legacy-peer-deps`, lalu `node tools/bundle.cjs`. Lisensi Lucide dan Inter disertakan. Pengujian antarmuka dan formulir menggunakan `npm test` dengan Edge di Windows atau variabel BROWSER_PATH yang menunjuk Chromium. `node tests/preview.cjs` merender tiga layar dari aset lokal dengan data simulasi. Tes ini tidak menjalankan siklus hidup Activity atau koneksi API nyata.
+Output APK berada di `build/outputs/apk/debug/` (dirilis sebagai `Browtic-0.3.apk` di GitHub Releases).

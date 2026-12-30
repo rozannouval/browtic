@@ -1,1 +1,10 @@
-{"name":"browtic-ui","private":true,"scripts":{"test":"node tests/shell.cjs && node tests/questions.cjs"},"devDependencies":{"playwright-core":"1.65.2","lucide-react":"0.577.0","@fontsource-variable/inter":"5.3.1"}}
+{
+  "name": "browtic-ui",
+  "private": true,
+  "scripts": {
+    "test": "node tests/questions.cjs && node tests/agent_dom.cjs"
+  },
+  "devDependencies": {
+    "playwright-core": "1.65.2"
+  }
+}

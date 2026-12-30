@@ -1,0 +1,508 @@
+package id.browtic.mobile.ui
+
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import id.browtic.mobile.agent.AgentOrchestrator
+import id.browtic.mobile.browser.BrowserController
+import id.browtic.mobile.data.AutopilotMode
+import id.browtic.mobile.data.ModelConfig
+import id.browtic.mobile.ui.components.AgentHudOverlay
+import id.browtic.mobile.ui.components.AutopilotApprovalDialog
+import id.browtic.mobile.ui.components.BrowserTopBar
+import id.browtic.mobile.ui.components.DownloadConfirmDialog
+import id.browtic.mobile.ui.screens.AddressOverlay
+import id.browtic.mobile.ui.screens.AiResultsScreen
+import id.browtic.mobile.ui.screens.BookmarksScreen
+import id.browtic.mobile.ui.screens.BrowserMenuSheet
+import id.browtic.mobile.ui.screens.ClearDataScreen
+import id.browtic.mobile.ui.screens.DownloadsScreen
+import id.browtic.mobile.ui.screens.HistoryScreen
+import id.browtic.mobile.ui.screens.HomeScreen
+import id.browtic.mobile.ui.screens.SettingsPage
+import id.browtic.mobile.ui.screens.SettingsScreen
+import id.browtic.mobile.ui.screens.SummaryBottomSheet
+import id.browtic.mobile.ui.screens.TabSwitcherScreen
+import id.browtic.mobile.ui.theme.BrowticMotion
+import id.browtic.mobile.ui.theme.BrowticTheme
+
+sealed class AppOverlay {
+    data object None : AppOverlay()
+    data class Address(val aiMode: Boolean) : AppOverlay()
+    data object Tabs : AppOverlay()
+    data object Downloads : AppOverlay()
+    data object History : AppOverlay()
+    data object Bookmarks : AppOverlay()
+    data object Results : AppOverlay()
+    data object ClearData : AppOverlay()
+    data class Settings(val page: SettingsPage = SettingsPage.ROOT) : AppOverlay()
+}
+
+@Composable
+fun BrowticApp(
+    browser: BrowserController,
+    agent: AgentOrchestrator,
+    externalOverlayRequest: AppOverlay?,
+    onClearOverlayRequest: () -> Unit,
+    voiceText: String?,
+    onConsumeVoiceText: () -> Unit,
+    onVoiceClick: () -> Unit,
+    onShareUrl: (String) -> Unit,
+    onOpenPrivate: () -> Unit,
+    onOpenNormal: () -> Unit,
+    onChooseProfile: () -> Unit,
+    onSetDefaultBrowser: () -> Unit,
+    onOpenAutofill: () -> Unit,
+    onOpenSystemNotifications: () -> Unit,
+    onSecureFlagChanged: (Boolean) -> Unit,
+    onExitApp: () -> Unit
+) {
+    val browserState by browser.state.collectAsState()
+    val agentState by agent.state.collectAsState()
+    val favicons by browser.faviconCache.icons.collectAsState()
+    val downloads by browser.downloadStore.items.collectAsState()
+    val pendingDownload by browser.downloadStore.pending.collectAsState()
+
+    var overlay by remember { mutableStateOf<AppOverlay>(AppOverlay.None) }
+    var menuOpen by remember { mutableStateOf(false) }
+    var groupDialogOpen by remember { mutableStateOf(false) }
+    var editingModel by remember { mutableStateOf<ModelConfig?>(null) }
+
+    LaunchedEffect(externalOverlayRequest) {
+        if (externalOverlayRequest != null) {
+            overlay = externalOverlayRequest
+            onClearOverlayRequest()
+        }
+    }
+
+    // Enable FLAG_SECURE automatically on Incognito or while editing an API key
+    val isEditingSecret = overlay == AppOverlay.Settings(SettingsPage.MODEL_EDIT)
+    LaunchedEffect(isEditingSecret, browser.isIncognito) {
+        onSecureFlagChanged(browser.isIncognito || isEditingSecret)
+    }
+
+    val activeTab = browserState.activeTab ?: return
+    val currentSession = agentState.sessions[activeTab.id]
+    val snackbarHost = remember { SnackbarHostState() }
+
+    LaunchedEffect(browserState.toastMessage) {
+        val msg = browserState.toastMessage ?: return@LaunchedEffect
+        snackbarHost.showSnackbar(msg)
+        browser.dismissToast()
+    }
+
+    LaunchedEffect(browserState.closedTabUndo) {
+        val undo = browserState.closedTabUndo ?: return@LaunchedEffect
+        val res = snackbarHost.showSnackbar(
+            message = "Tab ditutup · ${undo.title.take(24)}",
+            actionLabel = "Urungkan"
+        )
+        if (res == SnackbarResult.ActionPerformed) {
+            browser.undoCloseTab()
+        }
+    }
+
+    val cycleAutopilot: () -> Unit = {
+        val entries = AutopilotMode.entries
+        val next = entries[(entries.indexOf(browserState.settings.autopilotMode) + 1) % entries.size]
+        browser.updateSettings { it.copy(autopilotMode = next) }
+        browser.showToast("Mode Autopilot: ${next.label}")
+    }
+
+    val handleBack: () -> Unit = {
+        when (val ov = overlay) {
+            is AppOverlay.Settings -> {
+                if (ov.page == SettingsPage.MODEL_EDIT) overlay = AppOverlay.Settings(SettingsPage.AGENT)
+                else if (ov.page != SettingsPage.ROOT) overlay = AppOverlay.Settings(SettingsPage.ROOT)
+                else overlay = AppOverlay.None
+            }
+            AppOverlay.None -> {
+                if (!browser.goBack()) onExitApp()
+            }
+            else -> overlay = AppOverlay.None
+        }
+    }
+    BackHandler(enabled = true, onBack = handleBack)
+
+    BrowticTheme(
+        themeMode = browserState.settings.theme,
+        dynamicColor = browserState.settings.dynamicColor,
+        incognito = browserState.isIncognito
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background)
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .imePadding()
+        ) {
+            // MAIN BROWSER CHROME (Top bar + persistent WebView container OR expressive HomeScreen)
+            Column(modifier = Modifier.fillMaxSize()) {
+                BrowserTopBar(
+                    tab = activeTab,
+                    tabCount = browserState.tabs.size,
+                    activeAgentCount = agentState.activeAgentCount,
+                    isIncognito = browserState.isIncognito,
+                    profileName = browserState.profile,
+                    reduceMotion = browserState.settings.reduceMotion,
+                    onHomeClick = { browser.goHome() },
+                    onAddressClick = { overlay = AppOverlay.Address(aiMode = false) },
+                    onAiClick = { overlay = AppOverlay.Address(aiMode = true) },
+                    onNewTabClick = { browser.addTab("", select = true) },
+                    onTabsClick = {
+                        browser.captureAllActiveThumbnail()
+                        overlay = AppOverlay.Tabs
+                    },
+                    onMenuClick = { menuOpen = true },
+                    onProfileClick = { overlay = AppOverlay.Settings(SettingsPage.PROFILE) },
+                    onSwipeTab = { delta -> browser.switchAdjacentTab(delta) }
+                )
+
+                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    // Persistent WebView Host (NEVER destroys WebViews on tab switch or recomposition!)
+                    AndroidView(
+                        factory = { ctx ->
+                            FrameLayout(ctx).apply {
+                                layoutParams = ViewGroup.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                    ViewGroup.LayoutParams.MATCH_PARENT
+                                )
+                            }
+                        },
+                        update = { container ->
+                            val raw = browser.getTabById(activeTab.id)
+                            val activeWv = if (raw != null && !raw.isHome) browser.ensureWebView(raw) else null
+                            // Remove any detached WebView from previous tab
+                            for (i in container.childCount - 1 downTo 0) {
+                                val child = container.getChildAt(i)
+                                if (child !== activeWv) container.removeViewAt(i)
+                            }
+                            if (activeWv != null && activeWv.parent !== container) {
+                                (activeWv.parent as? ViewGroup)?.removeView(activeWv)
+                                container.addView(
+                                    activeWv,
+                                    FrameLayout.LayoutParams(
+                                        ViewGroup.LayoutParams.MATCH_PARENT,
+                                        ViewGroup.LayoutParams.MATCH_PARENT
+                                    )
+                                )
+                            }
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    )
+
+                    // Expressive Home Screen layered seamlessly when active tab is blank
+                    if (activeTab.isHome) {
+                        HomeScreen(
+                            engine = browserState.settings.engine,
+                            autopilotMode = browserState.settings.autopilotMode,
+                            isIncognito = browserState.isIncognito,
+                            shortcuts = browserState.shortcuts,
+                            favicons = favicons,
+                            reportsCount = agentState.reports.size,
+                            activeAgentCount = agentState.activeAgentCount,
+                            voiceText = voiceText,
+                            onConsumeVoiceText = onConsumeVoiceText,
+                            onNavigate = { browser.navigate(it) },
+                            onPromptAi = { agent.submitPrompt(it) },
+                            onVoiceClick = onVoiceClick,
+                            onOpenIncognito = onOpenPrivate,
+                            onOpenNormal = onOpenNormal,
+                            onOpenDownloads = {
+                                browser.downloadStore.refreshFromSystem()
+                                overlay = AppOverlay.Downloads
+                            },
+                            onOpenResults = { overlay = AppOverlay.Results },
+                            onOpenTabs = {
+                                browser.captureAllActiveThumbnail()
+                                overlay = AppOverlay.Tabs
+                            },
+                            onCycleAutopilot = cycleAutopilot,
+                            onTogglePinShortcut = { browser.pinOrUnpinShortcut(it) },
+                            onDismissShortcut = { browser.dismissShortcut(it) },
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(MaterialTheme.colorScheme.background)
+                        )
+                    }
+
+                    // Floating live Agent HUD overlay at bottom of browser viewport
+                    AgentHudOverlay(
+                        session = currentSession,
+                        reduceMotion = browserState.settings.reduceMotion,
+                        onTogglePause = { agent.togglePause(activeTab.id) },
+                        onStop = { agent.stopTab(activeTab.id) },
+                        modifier = Modifier.align(Alignment.BottomCenter)
+                    )
+                }
+            }
+
+            // FULL-SCREEN EXPRESSIVE OVERLAYS
+            AnimatedVisibility(
+                visible = overlay != AppOverlay.None,
+                enter = slideInVertically(BrowticMotion.expressiveSpring()) { it / 10 } + fadeIn(),
+                exit = slideOutVertically { it / 12 } + fadeOut()
+            ) {
+                when (val ov = overlay) {
+                    is AppOverlay.Address -> AddressOverlay(
+                        initialUrl = activeTab.url,
+                        initialAiMode = ov.aiMode,
+                        hasOpenPage = !activeTab.isHome,
+                        autopilotMode = browserState.settings.autopilotMode,
+                        history = browserState.history,
+                        favicons = favicons,
+                        isIncognito = browserState.isIncognito,
+                        onCycleAutopilot = cycleAutopilot,
+                        onDismiss = { overlay = AppOverlay.None },
+                        onNavigate = { browser.navigate(it) },
+                        onPromptAi = { agent.submitPrompt(it) }
+                    )
+                    AppOverlay.Tabs -> TabSwitcherScreen(
+                        tabs = browserState.tabs,
+                        activeTabId = activeTab.id,
+                        isIncognito = browserState.isIncognito,
+                        reduceMotion = browserState.settings.reduceMotion,
+                        onSelectTab = { id ->
+                            browser.selectTab(id)
+                            overlay = AppOverlay.None
+                        },
+                        onCloseTab = { id ->
+                            browser.closeTab(id, onAllClosedIncognito = onExitApp)
+                        },
+                        onNewTab = {
+                            browser.addTab("", select = true)
+                            overlay = AppOverlay.None
+                        },
+                        onSwitchNormal = {
+                            if (browserState.isIncognito) onOpenNormal()
+                        },
+                        onSwitchPrivate = {
+                            if (!browserState.isIncognito) onOpenPrivate()
+                        },
+                        onDismiss = { overlay = AppOverlay.None }
+                    )
+                    AppOverlay.Downloads -> DownloadsScreen(
+                        items = downloads,
+                        onBack = { overlay = AppOverlay.None },
+                        onOpen = { item ->
+                            if (!browser.downloadStore.openFile(item)) browser.showToast("Tidak ada aplikasi untuk membuka file ini.")
+                        },
+                        onShare = { browser.downloadStore.shareFile(it) },
+                        onCancel = { browser.downloadStore.cancel(it) },
+                        onRetry = {
+                            browser.downloadStore.retry(it)
+                            browser.showToast("Mengulang unduhan…")
+                        },
+                        onDelete = { browser.downloadStore.delete(it, deleteFile = false) }
+                    )
+                    AppOverlay.History -> HistoryScreen(
+                        items = browserState.history,
+                        favicons = favicons,
+                        onBack = { overlay = AppOverlay.None },
+                        onOpenUrl = { url -> browser.navigate(url); overlay = AppOverlay.None },
+                        onRemove = { browser.removeHistoryItem(it) },
+                        onOpenClearData = { overlay = AppOverlay.ClearData }
+                    )
+                    AppOverlay.Bookmarks -> BookmarksScreen(
+                        items = browserState.bookmarks,
+                        favicons = favicons,
+                        onBack = { overlay = AppOverlay.None },
+                        onOpenUrl = { url -> browser.navigate(url); overlay = AppOverlay.None },
+                        onRemove = { browser.removeBookmark(it) }
+                    )
+                    AppOverlay.Results -> AiResultsScreen(
+                        reports = agentState.reports,
+                        onBack = { overlay = AppOverlay.None },
+                        onOpenUrl = { url -> browser.addTab(url, select = true); overlay = AppOverlay.None },
+                        onClearAll = { agent.clearReports() },
+                        onCopied = { browser.showToast("Disalin ke clipboard") }
+                    )
+                    AppOverlay.ClearData -> ClearDataScreen(
+                        onBack = { overlay = AppOverlay.None },
+                        onConfirmClear = { h, c, ca, r ->
+                            browser.clearData(h, c, ca) { if (r) agent.clearReports() }
+                            overlay = AppOverlay.None
+                        }
+                    )
+                    is AppOverlay.Settings -> SettingsScreen(
+                        page = ov.page,
+                        settings = browserState.settings,
+                        models = browserState.models,
+                        editingModel = editingModel,
+                        profileName = browserState.profile,
+                        isIncognito = browserState.isIncognito,
+                        onNavigatePage = { overlay = AppOverlay.Settings(it) },
+                        onEditModel = { m ->
+                            editingModel = m
+                            overlay = AppOverlay.Settings(SettingsPage.MODEL_EDIT)
+                        },
+                        onBack = handleBack,
+                        onUpdateSettings = { browser.updateSettings(it) },
+                        onSaveModel = { id, name, url, model, key -> browser.saveModel(id, name, url, model, key) },
+                        onDeleteModel = { browser.deleteModel(it) },
+                        onChooseProfile = onChooseProfile,
+                        onLogoutProfile = { browser.switchProfile("") { agent.clearReports() } },
+                        onSetDefaultBrowser = onSetDefaultBrowser,
+                        onOpenAutofill = onOpenAutofill,
+                        onOpenSystemNotifications = onOpenSystemNotifications,
+                        onOpenClearData = { overlay = AppOverlay.ClearData },
+                        onOpenDemoQuiz = {
+                            browser.addTab("https://demo.invalid/?page=1", select = true)
+                            overlay = AppOverlay.None
+                        },
+                        onToast = { browser.showToast(it) }
+                    )
+                    AppOverlay.None -> Unit
+                }
+            }
+
+            // Snackbar Host (Undo closed tab + toasts)
+            SnackbarHost(
+                hostState = snackbarHost,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = if (currentSession != null) 92.dp else 14.dp, start = 14.dp, end = 14.dp)
+            ) { data ->
+                Snackbar(
+                    snackbarData = data,
+                    shape = RoundedCornerShape(18.dp),
+                    containerColor = MaterialTheme.colorScheme.inverseSurface,
+                    contentColor = MaterialTheme.colorScheme.inverseOnSurface
+                )
+            }
+        }
+
+        // Modal Bottom Sheet Menu
+        if (menuOpen) {
+            BrowserMenuSheet(
+                canGoBack = activeTab.canGoBack || !activeTab.isHome,
+                canGoForward = activeTab.canGoForward,
+                hasOpenPage = !activeTab.isHome,
+                isBookmarked = browserState.isCurrentBookmarked,
+                isIncognito = browserState.isIncognito,
+                reportsCount = agentState.reports.size,
+                onDismiss = { menuOpen = false },
+                onBack = { browser.goBack() },
+                onForward = { browser.goForward() },
+                onReload = { browser.reload() },
+                onBookmark = { browser.toggleBookmark() },
+                onShare = { onShareUrl(activeTab.url) },
+                onNewTab = { browser.addTab("", select = true) },
+                onNewPrivateTab = onOpenPrivate,
+                onGroupTab = { groupDialogOpen = true },
+                onOpenAiPrompt = { overlay = AppOverlay.Address(aiMode = true) },
+                onSolveQuiz = { agent.startSolveQuiz(activeTab.id) },
+                onSummarize = { agent.startSummarize(activeTab.id) },
+                onOpenResults = { overlay = AppOverlay.Results },
+                onOpenHistory = { overlay = AppOverlay.History },
+                onOpenBookmarks = { overlay = AppOverlay.Bookmarks },
+                onOpenDownloads = {
+                    browser.downloadStore.refreshFromSystem()
+                    overlay = AppOverlay.Downloads
+                },
+                onOpenClearData = { overlay = AppOverlay.ClearData },
+                onOpenSettings = { overlay = AppOverlay.Settings(SettingsPage.ROOT) }
+            )
+        }
+
+        // Add Tab to Group Dialog
+        if (groupDialogOpen) {
+            var groupInput by remember(activeTab.group) { mutableStateOf(activeTab.group) }
+            AlertDialog(
+                onDismissRequest = { groupDialogOpen = false },
+                shape = RoundedCornerShape(26.dp),
+                title = { Text("Tambahkan tab ke grup") },
+                text = {
+                    OutlinedTextField(
+                        value = groupInput,
+                        onValueChange = { groupInput = it },
+                        label = { Text("Nama grup") },
+                        placeholder = { Text("Mis. Kuliah, Riset, Hiburan") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                },
+                dismissButton = { TextButton(onClick = { groupDialogOpen = false }) { Text("Batal") } },
+                confirmButton = {
+                    Button(onClick = {
+                        browser.setTabGroup(activeTab.id, groupInput)
+                        groupDialogOpen = false
+                        browser.showToast(if (groupInput.isBlank()) "Tab dilepas dari grup" else "Grup: $groupInput")
+                    }) { Text("Simpan") }
+                }
+            )
+        }
+
+        // Mandatory Download Confirmation Dialog (for BOTH manual & AI-initiated downloads!)
+        pendingDownload?.let { req ->
+            DownloadConfirmDialog(
+                pending = req,
+                onDismiss = { browser.downloadStore.dismissConfirmation() },
+                onConfirm = {
+                    val result = browser.downloadStore.confirmAndStart(req)
+                    if (result.isSuccess) {
+                        browser.showToast("Unduhan dimulai · Pantau di menu Download")
+                    } else {
+                        browser.showToast("Gagal memulai unduhan.")
+                    }
+                }
+            )
+        }
+
+        // Autopilot Approval Dialog (CONFIRM mode or ambiguous AUTO prompts)
+        agentState.pendingApproval?.let { approval ->
+            AutopilotApprovalDialog(
+                approval = approval,
+                onDismiss = { agent.dismissApproval() }
+            )
+        }
+
+        // Live Summary / Multi-Research Report Bottom Sheet
+        agentState.activeSummarySheet?.let { report ->
+            SummaryBottomSheet(
+                report = report,
+                onDismiss = { agent.dismissSummarySheet() },
+                onOpenUrl = { url -> browser.addTab(url, select = true) },
+                onCopied = { browser.showToast("Ringkasan disalin") }
+            )
+        }
+    }
+}
