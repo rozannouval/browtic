@@ -1,0 +1,12 @@
+.gradle/
+.repo/
+build/
+node_modules/
+local.properties
+*.jks
+*.keystore
+*.apk
+*.idsig
+*.log
+.idea/
+Browtic-0.2.apk
