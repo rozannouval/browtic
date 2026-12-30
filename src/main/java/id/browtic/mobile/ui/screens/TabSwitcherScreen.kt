@@ -116,33 +116,35 @@ fun TabSwitcherScreen(
                 .fillMaxSize()
                 .padding(padding)
         ) {
-            // Top Segmented Mode Bar (Biasa | Samaran)
+            // Clean minimal Google Chrome Android M3 top switcher bar
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                    .padding(horizontal = 8.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
+                IconButton(onClick = onNewTab) {
+                    Icon(Icons.Rounded.Add, contentDescription = "Tab baru")
+                }
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    shape = RoundedCornerShape(999.dp),
-                    modifier = Modifier.weight(1f)
+                    shape = RoundedCornerShape(999.dp)
                 ) {
-                    Row(modifier = Modifier.padding(4.dp)) {
+                    Row(modifier = Modifier.padding(3.dp)) {
                         ModeSegment(
-                            label = "Tab (${if (!isIncognito) tabs.size else "·"})",
+                            label = if (!isIncognito) "${tabs.size}" else "Biasa",
                             icon = Icons.Rounded.Public,
                             selected = !isIncognito,
                             onClick = onSwitchNormal,
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.width(88.dp)
                         )
                         ModeSegment(
-                            label = "Samaran",
+                            label = "",
                             icon = Icons.Rounded.VisibilityOff,
                             selected = isIncognito,
                             onClick = onSwitchPrivate,
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.width(58.dp)
                         )
                     }
                 }
@@ -226,13 +228,15 @@ private fun ModeSegment(
                 tint = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(16.dp)
             )
-            Spacer(Modifier.width(6.dp))
-            Text(
-                label,
-                style = MaterialTheme.typography.labelLarge,
-                color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1
-            )
+            if (label.isNotEmpty()) {
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    label,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1
+                )
+            }
         }
     }
 }

@@ -14,90 +14,62 @@ import androidx.core.app.ServiceCompat
 import id.browtic.mobile.Main
 import id.browtic.mobile.R
 
+/**
+ * Crash-proof Foreground Service for active downloads & background AI agents.
+ * Always calls ServiceCompat.startForeground() before stopping on Android 12–17 to prevent
+ * ForegroundServiceDidNotStartInTimeException, and updates live progress via NotificationManager
+ * when already running instead of spamming startForegroundService().
+ */
 class BrowticForegroundService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         ensureChannels(this)
-        when (intent?.action) {
+        val action = intent?.action
+        val title = intent?.getStringExtra(EXTRA_TITLE) ?: "Browtic berjalan"
+        val detail = intent?.getStringExtra(EXTRA_DETAIL) ?: "Memproses tugas…"
+        val progress = intent?.getIntExtra(EXTRA_PROGRESS, -1) ?: -1
+        val indeterminate = intent?.getBooleanExtra(EXTRA_INDETERMINATE, progress < 0) ?: true
+        val showStopAi = intent?.getBooleanExtra(EXTRA_SHOW_STOP_AI, false) ?: false
+
+        val notif = buildNotification(this, title, detail, progress, indeterminate, showStopAi)
+
+        // Always satisfy startForeground() contract FIRST so Android never throws ForegroundServiceDidNotStartInTimeException
+        runCatching {
+            val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+            } else 0
+            ServiceCompat.startForeground(this, NOTIF_ID, notif, fgsType)
+            isServiceRunning = true
+        }.onFailure {
+            isServiceRunning = false
+            runCatching {
+                getSystemService(NotificationManager::class.java)?.notify(NOTIF_ID, notif)
+            }
+        }
+
+        when (action) {
             ACTION_STOP_AI -> {
-                onStopAiRequested?.invoke()
-                stopSelf()
-                return START_NOT_STICKY
+                runCatching { onStopAiRequested?.invoke() }
+                if (!downloadActive) {
+                    isServiceRunning = false
+                    runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+                    stopSelf()
+                }
             }
             ACTION_STOP_SERVICE -> {
-                stopForeground(STOP_FOREGROUND_REMOVE)
+                isServiceRunning = false
+                runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
                 stopSelf()
-                return START_NOT_STICKY
-            }
-            else -> {
-                val title = intent?.getStringExtra(EXTRA_TITLE) ?: "Browtic berjalan"
-                val detail = intent?.getStringExtra(EXTRA_DETAIL) ?: "Memproses tugas di latar belakang…"
-                val progress = intent?.getIntExtra(EXTRA_PROGRESS, -1) ?: -1
-                val indeterminate = intent?.getBooleanExtra(EXTRA_INDETERMINATE, progress < 0) ?: true
-                val showStopAi = intent?.getBooleanExtra(EXTRA_SHOW_STOP_AI, false) ?: false
-
-                val notif = buildNotification(title, detail, progress, indeterminate, showStopAi)
-                runCatching {
-                    val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                        ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-                    } else 0
-                    ServiceCompat.startForeground(this, NOTIF_ID, notif, fgsType)
-                }.onFailure {
-                    // Fallback gracefully to regular notification if background start is restricted
-                    runCatching {
-                        getSystemService(NotificationManager::class.java)?.notify(NOTIF_ID, notif)
-                    }
-                }
             }
         }
         return START_NOT_STICKY
     }
 
-    private fun buildNotification(
-        title: String,
-        detail: String,
-        progress: Int,
-        indeterminate: Boolean,
-        showStopAi: Boolean
-    ): Notification {
-        val openIntent = PendingIntent.getActivity(
-            this,
-            0,
-            Intent(this, Main::class.java).apply {
-                if (showStopAi) putExtra("results", true)
-            },
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
-
-        val builder = Notification.Builder(this, CHANNEL_ACTIVE)
-            .setContentTitle(title)
-            .setContentText(detail)
-            .setSmallIcon(R.drawable.icon)
-            .setContentIntent(openIntent)
-            .setOngoing(true)
-            .setOnlyAlertOnce(true)
-
-        if (indeterminate) {
-            builder.setProgress(100, 0, true)
-        } else {
-            builder.setProgress(100, progress.coerceIn(0, 100), false)
-        }
-
-        if (showStopAi) {
-            val stopIntent = PendingIntent.getService(
-                this,
-                1,
-                Intent(this, BrowticForegroundService::class.java).setAction(ACTION_STOP_AI),
-                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-            )
-            builder.addAction(
-                Notification.Action.Builder(null, "Hentikan", stopIntent).build()
-            )
-        }
-
-        return builder.build()
+    override fun onDestroy() {
+        isServiceRunning = false
+        super.onDestroy()
     }
 
     companion object {
@@ -119,20 +91,69 @@ class BrowticForegroundService : Service() {
         var onStopAiRequested: (() -> Unit)? = null
 
         @Volatile
+        private var isServiceRunning = false
+        @Volatile
         private var aiActive = false
         @Volatile
         private var downloadActive = false
 
         fun ensureChannels(context: Context) {
-            val nm = context.getSystemService(NotificationManager::class.java) ?: return
-            nm.createNotificationChannel(
-                NotificationChannel(CHANNEL_ACTIVE, "Aktivitas Berjalan (AI & Unduhan)", NotificationManager.IMPORTANCE_LOW).apply {
-                    setShowBadge(false)
-                }
+            runCatching {
+                val nm = context.getSystemService(NotificationManager::class.java) ?: return
+                nm.createNotificationChannel(
+                    NotificationChannel(CHANNEL_ACTIVE, "Aktivitas Berjalan (AI & Unduhan)", NotificationManager.IMPORTANCE_LOW).apply {
+                        setShowBadge(false)
+                    }
+                )
+                nm.createNotificationChannel(
+                    NotificationChannel(CHANNEL_DONE, "Tugas & Unduhan Selesai", NotificationManager.IMPORTANCE_DEFAULT)
+                )
+            }
+        }
+
+        private fun buildNotification(
+            context: Context,
+            title: String,
+            detail: String,
+            progress: Int,
+            indeterminate: Boolean,
+            showStopAi: Boolean
+        ): Notification {
+            val openIntent = PendingIntent.getActivity(
+                context,
+                0,
+                Intent(context, Main::class.java).apply {
+                    if (showStopAi) putExtra("results", true)
+                    else putExtra("downloads", true)
+                },
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
             )
-            nm.createNotificationChannel(
-                NotificationChannel(CHANNEL_DONE, "Tugas & Unduhan Selesai", NotificationManager.IMPORTANCE_DEFAULT)
-            )
+
+            val builder = Notification.Builder(context, CHANNEL_ACTIVE)
+                .setContentTitle(title)
+                .setContentText(detail)
+                .setSmallIcon(R.drawable.icon)
+                .setContentIntent(openIntent)
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+
+            if (indeterminate) {
+                builder.setProgress(100, 0, true)
+            } else {
+                builder.setProgress(100, progress.coerceIn(0, 100), false)
+            }
+
+            if (showStopAi) {
+                val stopIntent = PendingIntent.getService(
+                    context,
+                    1,
+                    Intent(context, BrowticForegroundService::class.java).setAction(ACTION_STOP_AI),
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+                )
+                builder.addAction(Notification.Action.Builder(null, "Hentikan", stopIntent).build())
+            }
+
+            return builder.build()
         }
 
         fun updateAiStatus(
@@ -174,7 +195,17 @@ class BrowticForegroundService : Service() {
             showStopAi: Boolean
         ) {
             ensureChannels(context)
-            val intent = Intent(context, BrowticForegroundService::class.java).apply {
+            val appCtx = context.applicationContext
+            // If service is already active, update notification directly without re-entering startForegroundService()
+            if (isServiceRunning) {
+                runCatching {
+                    val notif = buildNotification(appCtx, title, detail, progressPercent, indeterminate, showStopAi)
+                    appCtx.getSystemService(NotificationManager::class.java)?.notify(NOTIF_ID, notif)
+                }
+                return
+            }
+
+            val intent = Intent(appCtx, BrowticForegroundService::class.java).apply {
                 action = ACTION_UPDATE
                 putExtra(EXTRA_TITLE, title)
                 putExtra(EXTRA_DETAIL, detail)
@@ -183,17 +214,25 @@ class BrowticForegroundService : Service() {
                 putExtra(EXTRA_SHOW_STOP_AI, showStopAi)
             }
             runCatching {
-                context.startForegroundService(intent)
+                appCtx.startForegroundService(intent)
             }.onFailure {
-                runCatching { context.startService(intent) }
+                // Safe non-crashing notification fallback if app is in background
+                runCatching {
+                    val notif = buildNotification(appCtx, title, detail, progressPercent, indeterminate, showStopAi)
+                    appCtx.getSystemService(NotificationManager::class.java)?.notify(NOTIF_ID, notif)
+                }
             }
         }
 
         private fun stopIfIdle(context: Context) {
             if (!aiActive && !downloadActive) {
+                val appCtx = context.applicationContext
                 runCatching {
-                    context.stopService(Intent(context, BrowticForegroundService::class.java))
-                    context.getSystemService(NotificationManager::class.java)?.cancel(NOTIF_ID)
+                    if (isServiceRunning) {
+                        appCtx.stopService(Intent(appCtx, BrowticForegroundService::class.java))
+                    }
+                    isServiceRunning = false
+                    appCtx.getSystemService(NotificationManager::class.java)?.cancel(NOTIF_ID)
                 }
             }
         }
@@ -207,25 +246,27 @@ class BrowticForegroundService : Service() {
             notifId: Int = DONE_NOTIF_BASE_ID
         ) {
             ensureChannels(context)
-            val nm = context.getSystemService(NotificationManager::class.java) ?: return
-            if (Build.VERSION.SDK_INT >= 33 && !nm.areNotificationsEnabled()) return
-            val open = PendingIntent.getActivity(
-                context,
-                notifId,
-                Intent(context, Main::class.java).apply {
-                    if (openDownloads) putExtra("downloads", true)
-                    if (openResults) putExtra("results", true)
-                },
-                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-            )
-            val notif = Notification.Builder(context, CHANNEL_DONE)
-                .setContentTitle(title)
-                .setContentText(detail)
-                .setSmallIcon(R.drawable.icon)
-                .setContentIntent(open)
-                .setAutoCancel(true)
-                .build()
-            runCatching { nm.notify(notifId, notif) }
+            runCatching {
+                val nm = context.getSystemService(NotificationManager::class.java) ?: return
+                if (Build.VERSION.SDK_INT >= 33 && !nm.areNotificationsEnabled()) return
+                val open = PendingIntent.getActivity(
+                    context,
+                    notifId,
+                    Intent(context, Main::class.java).apply {
+                        if (openDownloads) putExtra("downloads", true)
+                        if (openResults) putExtra("results", true)
+                    },
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+                )
+                val notif = Notification.Builder(context, CHANNEL_DONE)
+                    .setContentTitle(title)
+                    .setContentText(detail)
+                    .setSmallIcon(R.drawable.icon)
+                    .setContentIntent(open)
+                    .setAutoCancel(true)
+                    .build()
+                nm.notify(notifId, notif)
+            }
         }
     }
 }

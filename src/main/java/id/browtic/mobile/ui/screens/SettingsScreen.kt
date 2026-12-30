@@ -54,7 +54,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LargeTopAppBar
+import androidx.compose.material3.MediumTopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -86,6 +86,8 @@ import id.browtic.mobile.data.AiProviderPreset
 import id.browtic.mobile.data.AppThemeMode
 import id.browtic.mobile.data.AutopilotMode
 import id.browtic.mobile.data.BrowserSettings
+import id.browtic.mobile.data.LocalModelSpec
+import id.browtic.mobile.data.LocalModelsUiState
 import id.browtic.mobile.data.ModelConfig
 import id.browtic.mobile.data.SearchEngine
 import id.browtic.mobile.data.UpdateChecker
@@ -104,7 +106,8 @@ enum class SettingsPage(val title: String) {
     ROOT("Setelan"),
     ENGINE("Mesin telusur"),
     AGENT("Agentic AI"),
-    MODEL_EDIT("Model AI"),
+    OFFLINE_MODELS("Model offline"),
+    MODEL_EDIT("Model cloud"),
     APPEARANCE("Tampilan"),
     PRIVACY("Privasi & keamanan"),
     PROFILE("Profil lokal"),
@@ -117,6 +120,7 @@ fun SettingsScreen(
     page: SettingsPage,
     settings: BrowserSettings,
     models: List<ModelConfig>,
+    localModelsState: LocalModelsUiState,
     editingModel: ModelConfig?,
     profileName: String,
     isIncognito: Boolean,
@@ -127,6 +131,11 @@ fun SettingsScreen(
     onUpdateSettings: ((BrowserSettings) -> BrowserSettings) -> Unit,
     onSaveModel: (id: String, name: String, url: String, model: String, key: String) -> Result<Unit>,
     onDeleteModel: (String) -> Unit,
+    onStartLocalDownload: (LocalModelSpec) -> Unit,
+    onCancelLocalDownload: () -> Unit,
+    onDeleteLocalModel: (String) -> Unit,
+    onUseLocalForAllRoles: (String) -> Unit,
+    onImportLocalModelUri: (android.net.Uri) -> Unit,
     onChooseProfile: () -> Unit,
     onLogoutProfile: () -> Unit,
     onSetDefaultBrowser: () -> Unit,
@@ -143,7 +152,7 @@ fun SettingsScreen(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
-            LargeTopAppBar(
+            MediumTopAppBar(
                 title = {
                     Text(
                         text = page.title,
@@ -157,7 +166,7 @@ fun SettingsScreen(
                     }
                 },
                 scrollBehavior = scrollBehavior,
-                colors = TopAppBarDefaults.largeTopAppBarColors(
+                colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.background,
                     scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer
                 )
@@ -184,9 +193,19 @@ fun SettingsScreen(
                 SettingsPage.AGENT -> AgentSettingsView(
                     settings = settings,
                     models = models,
+                    offlineDownloadedCount = localModelsState.downloadedIds.size,
                     isIncognito = isIncognito,
                     onUpdateSettings = onUpdateSettings,
-                    onEditModel = onEditModel
+                    onEditModel = onEditModel,
+                    onOpenOfflineModels = { onNavigatePage(SettingsPage.OFFLINE_MODELS) }
+                )
+                SettingsPage.OFFLINE_MODELS -> OfflineModelsScreen(
+                    uiState = localModelsState,
+                    onStartDownload = onStartLocalDownload,
+                    onCancelDownload = onCancelLocalDownload,
+                    onDeleteModel = onDeleteLocalModel,
+                    onUseForAllRoles = onUseLocalForAllRoles,
+                    onImportUri = onImportLocalModelUri
                 )
                 SettingsPage.MODEL_EDIT -> ModelEditView(
                     existing = editingModel,
@@ -308,7 +327,7 @@ private fun SettingsRootList(
     val appGroup = listOf(
         RootEntry(
             title = "Tentang Browtic",
-            subtitle = "Versi 0.5.0 · Periksa pembaruan & demo soal",
+            subtitle = "Versi 0.6.0 · Periksa pembaruan & demo soal",
             leading = { BrowticEmblem(size = 28.dp) },
             onClick = { onNavigate(SettingsPage.ABOUT) }
         )
@@ -453,9 +472,11 @@ private fun EngineSettingsView(
 private fun AgentSettingsView(
     settings: BrowserSettings,
     models: List<ModelConfig>,
+    offlineDownloadedCount: Int,
     isIncognito: Boolean,
     onUpdateSettings: ((BrowserSettings) -> BrowserSettings) -> Unit,
-    onEditModel: (ModelConfig?) -> Unit
+    onEditModel: (ModelConfig?) -> Unit,
+    onOpenOfflineModels: () -> Unit
 ) {
     if (isIncognito) {
         Box(modifier = Modifier.fillMaxSize().padding(28.dp), contentAlignment = Alignment.Center) {
@@ -543,22 +564,32 @@ private fun AgentSettingsView(
         }
 
         ExpressiveSectionTitle("Model & API Key")
-        ExpressiveGroupedColumn(itemCount = models.size + 1) { idx, shape ->
-            if (idx < models.size) {
-                val m = models[idx]
-                val preset = AiProviderPreset.matchEndpoint(m.endpoint)
-                ExpressiveSettingRow(
-                    title = m.name,
-                    subtitle = "${preset.label} · ${m.model}",
-                    leadingContent = { AiProviderLogo(preset, size = 32.dp) },
-                    trailingContent = { Icon(Icons.Rounded.Edit, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp)) },
+        val cloudModels = models.filterNot { id.browtic.mobile.data.LocalModelCatalog.isLocalModelId(it.id) }
+        ExpressiveGroupedColumn(itemCount = cloudModels.size + 2) { idx, shape ->
+            when {
+                idx == 0 -> ExpressiveSettingRow(
+                    title = "Model Offline (Lokal)",
+                    subtitle = if (offlineDownloadedCount > 0) "$offlineDownloadedCount model terpasang · Tanpa limit" else "Unduh Gemma / Qwen / DeepSeek untuk jalan offline",
+                    icon = Icons.Rounded.Download,
+                    trailingContent = { Icon(Icons.Rounded.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
                     shape = shape,
-                    onClick = { onEditModel(m) }
+                    onClick = onOpenOfflineModels
                 )
-            } else {
-                ExpressiveSettingRow(
-                    title = "Tambah model AI",
-                    subtitle = "Gemini, Groq (cepat), OpenAI, OpenRouter, Mistral",
+                idx <= cloudModels.size -> {
+                    val m = cloudModels[idx - 1]
+                    val preset = AiProviderPreset.matchEndpoint(m.endpoint)
+                    ExpressiveSettingRow(
+                        title = m.name,
+                        subtitle = "${preset.label} · ${m.model}",
+                        leadingContent = { AiProviderLogo(preset, size = 32.dp) },
+                        trailingContent = { Icon(Icons.Rounded.Edit, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp)) },
+                        shape = shape,
+                        onClick = { onEditModel(m) }
+                    )
+                }
+                else -> ExpressiveSettingRow(
+                    title = "Tambah model cloud",
+                    subtitle = "Groq (super cepat), Gemini, OpenAI, OpenRouter, Mistral",
                     icon = Icons.Rounded.Add,
                     shape = shape,
                     onClick = { onEditModel(null) }
@@ -918,10 +949,10 @@ private fun AboutSettingsView(
         Spacer(Modifier.height(10.dp))
         BrowticEmblem(size = 76.dp)
         Spacer(Modifier.height(12.dp))
-        Text("Browtic 0.5.0", style = MaterialTheme.typography.headlineMedium)
+        Text("Browtic 0.6.0", style = MaterialTheme.typography.headlineMedium)
         Spacer(Modifier.height(4.dp))
         Text(
-            "Agentic Mobile Browser · Material 3 Expressive",
+            "Agentic Mobile Browser · Material 3 · LiteRT-LM Offline",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -939,7 +970,7 @@ private fun AboutSettingsView(
                         checking = true
                         statusText = null
                         scope.launch {
-                            val res = UpdateChecker.checkLatestRelease("0.5.0")
+                            val res = UpdateChecker.checkLatestRelease("0.6.0")
                             checking = false
                             res.onSuccess { info ->
                                 updateInfo = info

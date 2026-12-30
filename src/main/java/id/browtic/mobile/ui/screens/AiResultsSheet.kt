@@ -208,15 +208,45 @@ fun AiResultsScreen(
 @Composable
 fun MarkdownLiteText(body: String) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        body.lines().forEach { line ->
+        var inCode = false
+        val codeBuf = StringBuilder()
+        val lines = body.lines()
+        lines.forEachIndexed { idx, line ->
             val trimmed = line.trim()
+            if (trimmed.startsWith("```")) {
+                if (!inCode) {
+                    inCode = true
+                    codeBuf.clear()
+                } else {
+                    inCode = false
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = codeBuf.toString().trimEnd(),
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
+                            ),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+                }
+                return@forEachIndexed
+            }
+            if (inCode) {
+                codeBuf.append(line).append('\n')
+                return@forEachIndexed
+            }
             when {
                 trimmed.isEmpty() -> Spacer(Modifier.height(2.dp))
                 trimmed.startsWith("### ") -> Text(
                     trimmed.removePrefix("### "),
                     style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.primary
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface
                 )
                 trimmed.startsWith("## ") -> Text(
                     trimmed.removePrefix("## "),

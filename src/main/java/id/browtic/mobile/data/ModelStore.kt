@@ -17,6 +17,7 @@ import java.nio.charset.StandardCharsets
 import java.security.KeyStore
 import java.util.Base64
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -41,7 +42,8 @@ data class ChatMessage(
 
 class ModelStore(
     private val prefs: SharedPreferences,
-    private val incognito: Boolean
+    private val incognito: Boolean,
+    var localEngine: LocalLlmEngine? = null
 ) {
     private val entries = LinkedHashMap<String, ModelConfig>()
 
@@ -75,10 +77,20 @@ class ModelStore(
     fun get(id: String): ModelConfig? = entries[id]
 
     fun hasModelForRole(settings: BrowserSettings, role: Int): Boolean {
-        val primary = entries[settings.primaryModelFor(role)]
-        val backup = entries[settings.backupModelFor(role)]
-        return primary != null || backup != null
+        val primaryId = settings.primaryModelFor(role)
+        val backupId = settings.backupModelFor(role)
+        if (entries.containsKey(primaryId) || entries.containsKey(backupId)) return true
+        val local = localEngine
+        if (local != null) {
+            if (LocalModelCatalog.isLocalModelId(primaryId) && local.isDownloaded(primaryId)) return true
+            if (LocalModelCatalog.isLocalModelId(backupId) && local.isDownloaded(backupId)) return true
+            if (local.downloadedModelConfigs().isNotEmpty()) return true
+        }
+        return entries.isNotEmpty()
     }
+
+    fun listAllSelectableModels(): List<ModelConfig> =
+        listModels() + (localEngine?.downloadedModelConfigs().orEmpty())
 
     fun saveModel(
         id: String,
@@ -170,10 +182,12 @@ class ModelStore(
     }
 
     fun candidatesForRole(settings: BrowserSettings, role: Int): List<ModelConfig> = buildList {
-        entries[settings.primaryModelFor(role)]?.let { add(it) }
-        entries[settings.backupModelFor(role)]?.let { if (none { ex -> ex.id == it.id }) add(it) }
-        // Fallback smoothly to any other configured model if role wasn't explicitly bound yet
-        if (isEmpty()) entries.values.firstOrNull()?.let { add(it) }
+        val all = listAllSelectableModels()
+        val byId = all.associateBy { it.id }
+        byId[settings.primaryModelFor(role)]?.let { add(it) }
+        byId[settings.backupModelFor(role)]?.let { if (none { ex -> ex.id == it.id }) add(it) }
+        // Fallback smoothly to any other configured cloud or downloaded offline model
+        if (isEmpty()) all.firstOrNull()?.let { add(it) }
     }
 
     suspend fun chatCompletion(
@@ -181,12 +195,22 @@ class ModelStore(
         messages: List<ChatMessage>,
         temperature: Double = 0.2
     ): String {
-        if (candidates.isEmpty()) throw IOException("Belum ada model AI yang dikonfigurasi. Buka Setelan → Agentic AI.")
+        if (candidates.isEmpty()) throw IOException("Belum ada model AI (cloud atau offline). Buka Setelan → Agentic AI.")
         var lastError = "Layanan AI tidak merespons."
         for (model in candidates) {
             try {
+                if (LocalModelCatalog.isLocalModelId(model.id)) {
+                    val local = localEngine ?: throw RetryableAiException("Engine offline tidak tersedia.")
+                    val sys = messages.firstOrNull { it.role == "system" }?.content.orEmpty()
+                    val user = messages.filter { it.role != "system" }.joinToString("\n\n") { it.content }
+                    return local.generate(model.id, sys, user)
+                }
                 return callSingleModel(model, messages, temperature)
             } catch (e: RetryableAiException) {
+                lastError = e.message ?: lastError
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Throwable) {
                 lastError = e.message ?: lastError
             }
         }
@@ -237,6 +261,7 @@ class ModelStore(
         }
 
         suspendCancellableCoroutine { cont ->
+            val resumed = AtomicBoolean(false)
             cont.invokeOnCancellation {
                 Thread { runCatching { conn.disconnect() } }.start()
             }
@@ -271,13 +296,15 @@ class ModelStore(
                 if (content.isEmpty() || content == "null") {
                     throw RetryableAiException("${config.name} mengembalikan jawaban kosong.")
                 }
-                if (cont.isActive) cont.resume(content)
+                if (resumed.compareAndSet(false, true) && cont.isActive) cont.resume(content)
             } catch (e: RetryableAiException) {
-                if (cont.isActive) cont.resumeWithException(e)
+                if (resumed.compareAndSet(false, true) && cont.isActive) cont.resumeWithException(e)
             } catch (e: IOException) {
-                if (cont.isActive) cont.resumeWithException(RetryableAiException("Gagal terhubung ke ${config.name}: ${e.message}"))
-            } catch (e: Exception) {
-                if (cont.isActive) cont.resumeWithException(e)
+                if (resumed.compareAndSet(false, true) && cont.isActive) {
+                    cont.resumeWithException(RetryableAiException("Gagal terhubung ke ${config.name}: ${e.message}"))
+                }
+            } catch (e: Throwable) {
+                if (resumed.compareAndSet(false, true) && cont.isActive) cont.resumeWithException(e)
             } finally {
                 runCatching { conn.disconnect() }
             }

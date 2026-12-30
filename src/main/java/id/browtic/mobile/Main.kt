@@ -192,6 +192,13 @@ open class Main : ComponentActivity() {
         browser.persistTabs()
     }
 
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= TRIM_MEMORY_BACKGROUND || level == TRIM_MEMORY_RUNNING_CRITICAL) {
+            runCatching { browser.localLlmEngine.release() }
+        }
+    }
+
     override fun onDestroy() {
         agent.shutdown()
         browser.destroy()

@@ -65,37 +65,41 @@ class BrowserTab(
 
     fun captureThumbnail() {
         val v = webView ?: return
-        if (!alive || url.isEmpty() || v.width < 120 || v.height < 120) return
-        runCatching {
-            val targetW = 360
+        if (!alive || !v.isAttachedToWindow || url.isEmpty() || v.width < 120 || v.height < 120) return
+        try {
+            val targetW = 320
             val scale = targetW.toFloat() / v.width.toFloat()
-            val targetH = (v.height * scale).toInt().coerceIn(220, 560)
+            val targetH = (v.height * scale).toInt().coerceIn(200, 480)
             val bmp = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.RGB_565)
             val canvas = Canvas(bmp)
             canvas.scale(scale, scale)
             canvas.translate(-v.scrollX.toFloat(), -v.scrollY.toFloat())
             v.draw(canvas)
             thumbnail = bmp
+        } catch (_: Throwable) {
+            // Protect against rare WebView draw or OOM exceptions on heavy pages
         }
     }
 
     fun captureVisionSnapshotBase64(): String? {
         val v = webView ?: return null
-        if (!alive || v.width < 100 || v.height < 100) return null
-        return runCatching {
+        if (!alive || !v.isAttachedToWindow || v.width < 100 || v.height < 100) return null
+        return try {
             val targetW = 720
             val scale = targetW.toFloat() / v.width.toFloat()
-            val targetH = (v.height * scale).toInt().coerceIn(320, 1440)
+            val targetH = (v.height * scale).toInt().coerceIn(320, 1280)
             val bmp = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.RGB_565)
             val canvas = Canvas(bmp)
             canvas.scale(scale, scale)
             canvas.translate(-v.scrollX.toFloat(), -v.scrollY.toFloat())
             v.draw(canvas)
             val out = java.io.ByteArrayOutputStream()
-            bmp.compress(Bitmap.CompressFormat.JPEG, 72, out)
+            bmp.compress(Bitmap.CompressFormat.JPEG, 70, out)
             bmp.recycle()
             java.util.Base64.getEncoder().encodeToString(out.toByteArray())
-        }.getOrNull()
+        } catch (_: Throwable) {
+            null
+        }
     }
 }
 

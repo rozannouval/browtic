@@ -59,6 +59,10 @@ import id.browtic.mobile.data.HomeShortcut
 import id.browtic.mobile.data.SearchEngine
 import id.browtic.mobile.ui.components.SiteFaviconTile
 
+/**
+ * Pure Google Chrome / Pixel Material 3 Home Screen:
+ * generous whitespace, effortless single omnibox, quiet tonal pills, clean circular favicons.
+ */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun HomeScreen(
@@ -101,85 +105,69 @@ fun HomeScreen(
         modifier = modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp)
-            .padding(bottom = 36.dp),
+            .padding(horizontal = 24.dp)
+            .padding(bottom = 40.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Spacer(Modifier.height(52.dp))
+        Spacer(Modifier.height(64.dp))
 
-        // Calm, iconic Chrome/Pixel wordmark (zero clutter, zero AI-slop)
         if (isIncognito) {
             Icon(
                 Icons.Rounded.VisibilityOff,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(48.dp)
+                modifier = Modifier.size(44.dp)
             )
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(14.dp))
             Text(
                 text = "Tab samaran",
-                style = MaterialTheme.typography.headlineMedium,
+                fontSize = 26.sp,
                 fontWeight = FontWeight.Normal,
                 color = MaterialTheme.colorScheme.onBackground
             )
             Spacer(Modifier.height(6.dp))
             Text(
-                text = "Aktivitas tidak disimpan di perangkat ini.",
+                text = "Histori dan cookie tidak disimpan.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         } else {
             Text(
                 text = if (engine == SearchEngine.CUSTOM) "Browtic" else engine.label,
-                fontSize = 44.sp,
-                fontWeight = FontWeight.Medium,
-                letterSpacing = (-1.6).sp,
+                fontSize = 42.sp,
+                fontWeight = FontWeight.Normal,
+                letterSpacing = (-1.2).sp,
                 color = MaterialTheme.colorScheme.onBackground
             )
         }
 
-        Spacer(Modifier.height(34.dp))
+        Spacer(Modifier.height(36.dp))
 
-        // Authentic Pixel/Chrome Search Pill (tonal elevation, calm & tactile)
+        // Single pure Google Chrome pill omnibox (Voice + AI toggle cleanly embedded)
         Surface(
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
             shape = RoundedCornerShape(999.dp),
-            tonalElevation = 3.dp,
-            shadowElevation = 2.dp,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(60.dp)
+                .height(58.dp)
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 8.dp),
+                    .padding(start = 16.dp, end = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(
-                    onClick = { if (!isIncognito) aiMode = !aiMode },
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(CircleShape)
-                        .background(
-                            if (aiMode) MaterialTheme.colorScheme.primaryContainer
-                            else MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.0f)
-                        )
-                ) {
-                    Icon(
-                        imageVector = if (aiMode) Icons.Rounded.AutoAwesome else Icons.Rounded.Search,
-                        contentDescription = "Mode AI",
-                        tint = if (aiMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
-
-                Spacer(Modifier.width(4.dp))
-
+                Icon(
+                    imageVector = if (aiMode) Icons.Rounded.AutoAwesome else Icons.Rounded.Search,
+                    contentDescription = null,
+                    tint = if (aiMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(21.dp)
+                )
+                Spacer(Modifier.width(12.dp))
                 Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
                     if (query.isEmpty()) {
                         Text(
-                            text = if (aiMode) "Beri perintah ke AI…" else "Telusuri atau ketik URL",
+                            text = if (aiMode) "Minta AI lakukan tugas…" else "Telusuri atau ketik URL",
                             style = MaterialTheme.typography.bodyLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -199,8 +187,27 @@ fun HomeScreen(
                 }
 
                 if (query.isBlank()) {
-                    IconButton(onClick = onVoiceClick) {
-                        Icon(Icons.Rounded.Mic, "Suara", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    IconButton(onClick = onVoiceClick, modifier = Modifier.size(40.dp)) {
+                        Icon(Icons.Rounded.Mic, "Suara", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+                    }
+                    if (!isIncognito) {
+                        IconButton(
+                            onClick = { aiMode = !aiMode },
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (aiMode) MaterialTheme.colorScheme.primaryContainer
+                                    else MaterialTheme.colorScheme.surfaceContainerHigh
+                                )
+                        ) {
+                            Icon(
+                                Icons.Rounded.AutoAwesome,
+                                contentDescription = "Mode AI",
+                                tint = if (aiMode) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     }
                 } else {
                     Box(
@@ -211,12 +218,7 @@ fun HomeScreen(
                             .clickable(onClick = submit),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(
-                            Icons.Rounded.ArrowUpward,
-                            "Buka",
-                            tint = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.size(20.dp)
-                        )
+                        Icon(Icons.Rounded.ArrowUpward, "Kirim", tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(20.dp))
                     }
                 }
             }
@@ -224,66 +226,49 @@ fun HomeScreen(
 
         Spacer(Modifier.height(14.dp))
 
-        // Quiet, balanced quick actions row
+        // Quiet Google-style single row chips
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
         ) {
             if (!isIncognito) {
-                HomeActionButton(
-                    label = if (aiMode) "AI Aktif (${autopilotMode.label})" else "Mode AI",
+                QuietChip(
+                    label = if (aiMode) "AI · ${autopilotMode.label}" else "Mode AI",
                     icon = Icons.Rounded.AutoAwesome,
-                    active = aiMode,
-                    onClick = { aiMode = !aiMode },
-                    modifier = Modifier.weight(1f)
+                    selected = aiMode,
+                    onClick = { aiMode = !aiMode }
                 )
             }
-            HomeActionButton(
+            QuietChip(
                 label = if (isIncognito) "Biasa" else "Samaran",
                 icon = Icons.Rounded.VisibilityOff,
-                active = isIncognito,
-                onClick = if (isIncognito) onOpenNormal else onOpenIncognito,
-                modifier = Modifier.weight(1f)
+                selected = isIncognito,
+                onClick = if (isIncognito) onOpenNormal else onOpenIncognito
             )
-            HomeActionButton(
+            QuietChip(
                 label = "Download",
                 icon = Icons.Rounded.Download,
-                active = false,
-                onClick = onOpenDownloads,
-                modifier = Modifier.weight(1f)
+                selected = false,
+                onClick = onOpenDownloads
             )
-        }
-
-        if (!isIncognito && chatCount > 0) {
-            Spacer(Modifier.height(10.dp))
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                shape = RoundedCornerShape(18.dp),
-                modifier = Modifier.fillMaxWidth().clickable(onClick = onOpenChat)
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Icon(Icons.Rounded.Forum, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
-                    Text(
-                        "Lanjutkan percakapan di Chat AI ($chatCount pesan)",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                }
+            if (!isIncognito && chatCount > 0) {
+                QuietChip(
+                    label = "Chat",
+                    icon = Icons.Rounded.Forum,
+                    selected = false,
+                    onClick = onOpenChat
+                )
             }
         }
 
-        Spacer(Modifier.height(28.dp))
+        Spacer(Modifier.height(32.dp))
 
-        // Auto-Frequent Shortcuts (clean borderless Chrome-like 4x2 grid)
+        // Pure Chrome Circular Favicon Grid
         if (!isIncognito && shortcuts.isNotEmpty()) {
             val rows = shortcuts.chunked(4)
             Column(
                 modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 rows.forEach { rowItems ->
                     Row(modifier = Modifier.fillMaxWidth()) {
@@ -298,7 +283,7 @@ fun HomeScreen(
                                             onClick = { onNavigate(sc.url) },
                                             onLongClick = { menuOpen = true }
                                         )
-                                        .padding(vertical = 8.dp, horizontal = 4.dp)
+                                        .padding(vertical = 6.dp, horizontal = 4.dp)
                                 ) {
                                     Box {
                                         SiteFaviconTile(
@@ -311,17 +296,17 @@ fun HomeScreen(
                                         if (sc.pinned) {
                                             Box(
                                                 modifier = Modifier
-                                                    .size(15.dp)
+                                                    .size(14.dp)
                                                     .align(Alignment.TopEnd)
                                                     .clip(CircleShape)
                                                     .background(MaterialTheme.colorScheme.primary),
                                                 contentAlignment = Alignment.Center
                                             ) {
-                                                Icon(Icons.Rounded.PushPin, null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(9.dp))
+                                                Icon(Icons.Rounded.PushPin, null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(8.dp))
                                             }
                                         }
                                     }
-                                    Spacer(Modifier.height(7.dp))
+                                    Spacer(Modifier.height(8.dp))
                                     Text(
                                         text = sc.title,
                                         style = MaterialTheme.typography.labelSmall,
@@ -352,36 +337,35 @@ fun HomeScreen(
 }
 
 @Composable
-private fun HomeActionButton(
+private fun QuietChip(
     label: String,
     icon: androidx.compose.ui.graphics.vector.ImageVector,
-    active: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    selected: Boolean,
+    onClick: () -> Unit
 ) {
     Surface(
-        color = if (active) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+        color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
         shape = RoundedCornerShape(999.dp),
-        modifier = modifier.height(40.dp).clickable(onClick = onClick)
+        modifier = Modifier
+            .height(36.dp)
+            .clickable(onClick = onClick)
     ) {
         Row(
-            horizontalArrangement = Arrangement.Center,
+            modifier = Modifier.padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(horizontal = 8.dp)
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             Icon(
                 icon,
                 null,
-                tint = if (active) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(16.dp)
+                tint = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(15.dp)
             )
-            Spacer(Modifier.width(5.dp))
             Text(
                 label,
                 style = MaterialTheme.typography.labelMedium,
-                color = if (active) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                maxLines = 1
             )
         }
     }

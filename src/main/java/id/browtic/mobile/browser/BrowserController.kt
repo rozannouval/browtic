@@ -25,10 +25,12 @@ import id.browtic.mobile.data.DownloadStore
 import id.browtic.mobile.data.FaviconCache
 import id.browtic.mobile.data.HistoryEntry
 import id.browtic.mobile.data.HomeShortcut
+import id.browtic.mobile.data.LocalLlmEngine
 import id.browtic.mobile.data.ModelConfig
 import id.browtic.mobile.data.ModelStore
 import id.browtic.mobile.data.SavedTabSnapshot
 import id.browtic.mobile.data.VisitTracker
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -42,6 +44,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.io.ByteArrayInputStream
 import java.nio.charset.StandardCharsets
+import java.util.concurrent.atomic.AtomicBoolean
 
 data class BrowserUiState(
     val tabs: List<BrowserTabUi> = emptyList(),
@@ -73,9 +76,13 @@ class BrowserController(
     private val appContext: Context,
     val isIncognito: Boolean
 ) {
-    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val errHandler = CoroutineExceptionHandler { _, t ->
+        android.util.Log.e("BrowticBrowser", "Unhandled coroutine error", t)
+    }
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + errHandler)
     val prefs = BrowserPrefs(appContext, isIncognito)
-    val modelStore = ModelStore(prefs.store, isIncognito)
+    val localLlmEngine = LocalLlmEngine(appContext)
+    val modelStore = ModelStore(prefs.store, isIncognito, localEngine = localLlmEngine)
     val faviconCache = FaviconCache(appContext, scope)
     val downloadStore = DownloadStore(appContext, scope)
     private val visitTracker = VisitTracker()
@@ -141,7 +148,7 @@ class BrowserController(
                 history = history.toList(),
                 bookmarks = bookmarks.toList(),
                 shortcuts = visitTracker.topShortcuts(8),
-                models = modelStore.listModels(),
+                models = modelStore.listAllSelectableModels(),
                 blockedAdsCount = blockedAdsCount
             )
         }
@@ -703,8 +710,14 @@ class BrowserController(
                 }
                 val transport = resultMsg.obj as? WebView.WebViewTransport ?: return false
                 val probe = WebView(appContext)
+                val handled = AtomicBoolean(false)
+                val safeDestroy: (WebView) -> Unit = { v ->
+                    // NEVER destroy a WebView synchronously inside its own WebViewClient callback!
+                    v.post { runCatching { v.stopLoading(); v.destroy() } }
+                }
                 probe.webViewClient = object : WebViewClient() {
                     override fun shouldOverrideUrlLoading(v: WebView, req: WebResourceRequest): Boolean {
+                        if (!handled.compareAndSet(false, true)) return true
                         val target = req.url.toString()
                         if (settings.adBlockEnabled && AdBlocker.isSuspiciousPopupUrl(target, tab.url)) {
                             blockedAdsCount++
@@ -713,11 +726,12 @@ class BrowserController(
                         } else if (isSafeWebUrl(target)) {
                             addTab(target, select = true)
                         }
-                        v.destroy()
+                        safeDestroy(v)
                         return true
                     }
 
                     override fun onPageStarted(v: WebView, url: String?, favicon: Bitmap?) {
+                        if (!handled.compareAndSet(false, true)) return
                         val target = url.orEmpty()
                         if (settings.adBlockEnabled && AdBlocker.isSuspiciousPopupUrl(target, tab.url)) {
                             blockedAdsCount++
@@ -726,8 +740,7 @@ class BrowserController(
                         } else if (isSafeWebUrl(target)) {
                             addTab(target, select = true)
                         }
-                        v.stopLoading()
-                        v.destroy()
+                        safeDestroy(v)
                     }
                 }
                 transport.webView = probe
@@ -819,6 +832,7 @@ class BrowserController(
     fun destroy() {
         rawTabs.forEach { destroyTabWebView(it) }
         rawTabs.clear()
+        localLlmEngine.release()
         if (isIncognito) {
             CookieManager.getInstance().removeAllCookies(null)
             WebStorage.getInstance().deleteAllData()

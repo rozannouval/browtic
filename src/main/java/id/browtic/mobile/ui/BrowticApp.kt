@@ -100,6 +100,7 @@ fun BrowticApp(
     val context = LocalContext.current
     val browserState by browser.state.collectAsState()
     val agentState by agent.state.collectAsState()
+    val localModelsState by browser.localLlmEngine.state.collectAsState()
     val favicons by browser.faviconCache.icons.collectAsState()
     val downloads by browser.downloadStore.items.collectAsState()
     val pendingDownload by browser.downloadStore.pending.collectAsState()
@@ -150,7 +151,7 @@ fun BrowticApp(
     val handleBack: () -> Unit = {
         when (val ov = overlay) {
             is AppOverlay.Settings -> {
-                if (ov.page == SettingsPage.MODEL_EDIT) overlay = AppOverlay.Settings(SettingsPage.AGENT)
+                if (ov.page == SettingsPage.MODEL_EDIT || ov.page == SettingsPage.OFFLINE_MODELS) overlay = AppOverlay.Settings(SettingsPage.AGENT)
                 else if (ov.page != SettingsPage.ROOT) overlay = AppOverlay.Settings(SettingsPage.ROOT)
                 else overlay = AppOverlay.None
             }
@@ -398,6 +399,7 @@ fun BrowticApp(
                         page = ov.page,
                         settings = browserState.settings,
                         models = browserState.models,
+                        localModelsState = localModelsState,
                         editingModel = editingModel,
                         profileName = browserState.profile,
                         isIncognito = browserState.isIncognito,
@@ -408,6 +410,29 @@ fun BrowticApp(
                         onUpdateSettings = { browser.updateSettings(it) },
                         onSaveModel = { id, name, url, model, key -> browser.saveModel(id, name, url, model, key) },
                         onDeleteModel = { browser.deleteModel(it) },
+                        onStartLocalDownload = { spec ->
+                            browser.localLlmEngine.startDownload(spec) { ok, msg ->
+                                browser.emitState()
+                                browser.showToast(msg)
+                            }
+                        },
+                        onCancelLocalDownload = { browser.localLlmEngine.cancelDownload() },
+                        onDeleteLocalModel = { id ->
+                            browser.localLlmEngine.deleteModel(id)
+                            browser.emitState()
+                            browser.showToast("Model offline dihapus")
+                        },
+                        onUseLocalForAllRoles = { virtualId ->
+                            browser.updateSettings { it.copy(role0 = virtualId, role1 = virtualId, role2 = virtualId) }
+                            browser.showToast("Model offline diaktifkan untuk semua tugas AI")
+                            overlay = AppOverlay.Settings(SettingsPage.AGENT)
+                        },
+                        onImportLocalModelUri = { uri ->
+                            browser.localLlmEngine.importModelFromUri(uri) { ok, msg ->
+                                browser.emitState()
+                                browser.showToast(msg)
+                            }
+                        },
                         onChooseProfile = onChooseProfile,
                         onLogoutProfile = { browser.switchProfile("") { agent.clearReports() } },
                         onSetDefaultBrowser = onSetDefaultBrowser,
