@@ -1,17 +1,13 @@
 package id.browtic.mobile.ui.screens
 
 import android.graphics.Bitmap
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -30,8 +26,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Search
@@ -51,8 +47,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -63,11 +57,9 @@ import androidx.compose.ui.unit.sp
 import id.browtic.mobile.data.AutopilotMode
 import id.browtic.mobile.data.HomeShortcut
 import id.browtic.mobile.data.SearchEngine
-import id.browtic.mobile.ui.components.BrowticEmblem
 import id.browtic.mobile.ui.components.SiteFaviconTile
-import id.browtic.mobile.ui.theme.GeminiSweepColors
 
-@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun HomeScreen(
     engine: SearchEngine,
@@ -75,8 +67,7 @@ fun HomeScreen(
     isIncognito: Boolean,
     shortcuts: List<HomeShortcut>,
     favicons: Map<String, Bitmap>,
-    reportsCount: Int,
-    activeAgentCount: Int,
+    chatCount: Int,
     voiceText: String?,
     onConsumeVoiceText: () -> Unit,
     onNavigate: (String) -> Unit,
@@ -85,9 +76,7 @@ fun HomeScreen(
     onOpenIncognito: () -> Unit,
     onOpenNormal: () -> Unit,
     onOpenDownloads: () -> Unit,
-    onOpenResults: () -> Unit,
-    onOpenTabs: () -> Unit,
-    onCycleAutopilot: () -> Unit,
+    onOpenChat: () -> Unit,
     onTogglePinShortcut: (String) -> Unit,
     onDismissShortcut: (String) -> Unit,
     modifier: Modifier = Modifier
@@ -95,100 +84,71 @@ fun HomeScreen(
     var query by remember { mutableStateOf("") }
     var aiMode by remember { mutableStateOf(false) }
 
-    if (voiceText != null && voiceText.isNotEmpty()) {
+    if (!voiceText.isNullOrEmpty()) {
         query = voiceText
         onConsumeVoiceText()
     }
 
-    val pillBorderColor by animateColorAsState(
-        targetValue = if (aiMode) MaterialTheme.colorScheme.primary else Color.Transparent,
-        label = "pill_border"
-    )
+    val submit = {
+        val clean = query.trim()
+        if (clean.isNotEmpty()) {
+            query = ""
+            if (aiMode && !isIncognito) onPromptAi(clean) else onNavigate(clean)
+        }
+    }
 
     Column(
         modifier = modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 18.dp)
-            .padding(bottom = 32.dp),
+            .padding(horizontal = 20.dp)
+            .padding(bottom = 36.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Spacer(Modifier.height(28.dp))
+        Spacer(Modifier.height(52.dp))
 
-        // Editorial Brand Header
+        // Calm, iconic Chrome/Pixel wordmark (zero clutter, zero AI-slop)
         if (isIncognito) {
-            Box(
-                modifier = Modifier
-                    .size(64.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.surfaceContainerHigh),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    Icons.Rounded.VisibilityOff,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(32.dp)
-                )
-            }
-            Spacer(Modifier.height(14.dp))
+            Icon(
+                Icons.Rounded.VisibilityOff,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(48.dp)
+            )
+            Spacer(Modifier.height(12.dp))
             Text(
-                text = "Mode Samaran",
+                text = "Tab samaran",
                 style = MaterialTheme.typography.headlineMedium,
+                fontWeight = FontWeight.Normal,
                 color = MaterialTheme.colorScheme.onBackground
             )
             Spacer(Modifier.height(6.dp))
             Text(
-                text = "Histori, cookie, dan data AI tidak disimpan.",
+                text = "Aktivitas tidak disimpan di perangkat ini.",
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center
-            )
-        } else {
-            BrowticEmblem(size = 56.dp)
-            Spacer(Modifier.height(14.dp))
-            Text(
-                text = "Browtic",
-                style = MaterialTheme.typography.displaySmall,
-                color = MaterialTheme.colorScheme.onBackground
-            )
-            Spacer(Modifier.height(2.dp))
-            Text(
-                text = "Browser Agentic · ${engine.label}",
-                style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+        } else {
+            Text(
+                text = if (engine == SearchEngine.CUSTOM) "Browtic" else engine.label,
+                fontSize = 44.sp,
+                fontWeight = FontWeight.Medium,
+                letterSpacing = (-1.6).sp,
+                color = MaterialTheme.colorScheme.onBackground
+            )
         }
 
-        Spacer(Modifier.height(28.dp))
+        Spacer(Modifier.height(34.dp))
 
-        // Hero Floating Omnibox / AI Command Pill
-        val submitAction = {
-            val trimmed = query.trim()
-            if (trimmed.isNotEmpty()) {
-                query = ""
-                if (aiMode && !isIncognito) onPromptAi(trimmed) else onNavigate(trimmed)
-            }
-        }
-
+        // Authentic Pixel/Chrome Search Pill (tonal elevation, calm & tactile)
         Surface(
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            shape = RoundedCornerShape(32.dp),
-            tonalElevation = 4.dp,
+            shape = RoundedCornerShape(999.dp),
+            tonalElevation = 3.dp,
+            shadowElevation = 2.dp,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(64.dp)
-                .then(
-                    if (aiMode) {
-                        Modifier.border(
-                            width = 2.dp,
-                            brush = Brush.linearGradient(GeminiSweepColors),
-                            shape = RoundedCornerShape(32.dp)
-                        )
-                    } else {
-                        Modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f), RoundedCornerShape(32.dp))
-                    }
-                )
+                .height(60.dp)
         ) {
             Row(
                 modifier = Modifier
@@ -196,33 +156,30 @@ fun HomeScreen(
                     .padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(
+                IconButton(
+                    onClick = { if (!isIncognito) aiMode = !aiMode },
                     modifier = Modifier
                         .size(44.dp)
                         .clip(CircleShape)
                         .background(
-                            if (aiMode) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.surfaceContainerHighest
+                            if (aiMode) MaterialTheme.colorScheme.primaryContainer
+                            else MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.0f)
                         )
-                        .clickable {
-                            if (!isIncognito) aiMode = !aiMode
-                        },
-                    contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = if (aiMode) Icons.Rounded.AutoAwesome else Icons.Rounded.Search,
-                        contentDescription = if (aiMode) "Mode AI aktif" else "Aktifkan AI",
-                        tint = if (aiMode) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(21.dp)
+                        contentDescription = "Mode AI",
+                        tint = if (aiMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(22.dp)
                     )
                 }
 
-                Spacer(Modifier.width(10.dp))
+                Spacer(Modifier.width(4.dp))
 
                 Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
                     if (query.isEmpty()) {
                         Text(
-                            text = if (aiMode) "Perintahkan AI di browser..." else "Telusuri ${engine.label} atau URL",
+                            text = if (aiMode) "Beri perintah ke AI…" else "Telusuri atau ketik URL",
                             style = MaterialTheme.typography.bodyLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -233,36 +190,30 @@ fun HomeScreen(
                         value = query,
                         onValueChange = { query = it },
                         singleLine = true,
-                        textStyle = MaterialTheme.typography.bodyLarge.copy(
-                            color = MaterialTheme.colorScheme.onSurface
-                        ),
+                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
                         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
-                        keyboardActions = KeyboardActions(onGo = { submitAction() }),
+                        keyboardActions = KeyboardActions(onGo = { submit() }),
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
 
                 if (query.isBlank()) {
                     IconButton(onClick = onVoiceClick) {
-                        Icon(
-                            Icons.Rounded.Mic,
-                            contentDescription = "Suara",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        Icon(Icons.Rounded.Mic, "Suara", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 } else {
                     Box(
                         modifier = Modifier
-                            .size(42.dp)
+                            .size(40.dp)
                             .clip(CircleShape)
                             .background(MaterialTheme.colorScheme.primary)
-                            .clickable(onClick = submitAction),
+                            .clickable(onClick = submit),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             Icons.Rounded.ArrowUpward,
-                            contentDescription = "Kirim",
+                            "Buka",
                             tint = MaterialTheme.colorScheme.onPrimary,
                             modifier = Modifier.size(20.dp)
                         )
@@ -273,176 +224,126 @@ fun HomeScreen(
 
         Spacer(Modifier.height(14.dp))
 
-        // Quick Expressive Action Pills
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.fillMaxWidth()
+        // Quiet, balanced quick actions row
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             if (!isIncognito) {
-                QuickPill(
-                    label = if (aiMode) "AI Aktif" else "Mode AI",
+                HomeActionButton(
+                    label = if (aiMode) "AI Aktif (${autopilotMode.label})" else "Mode AI",
                     icon = Icons.Rounded.AutoAwesome,
-                    selected = aiMode,
-                    onClick = { aiMode = !aiMode }
-                )
-                QuickPill(
-                    label = autopilotMode.label,
-                    icon = null,
-                    selected = false,
-                    onClick = onCycleAutopilot
+                    active = aiMode,
+                    onClick = { aiMode = !aiMode },
+                    modifier = Modifier.weight(1f)
                 )
             }
-            QuickPill(
-                label = if (isIncognito) "Tab Biasa" else "Samaran",
+            HomeActionButton(
+                label = if (isIncognito) "Biasa" else "Samaran",
                 icon = Icons.Rounded.VisibilityOff,
-                selected = isIncognito,
-                onClick = if (isIncognito) onOpenNormal else onOpenIncognito
+                active = isIncognito,
+                onClick = if (isIncognito) onOpenNormal else onOpenIncognito,
+                modifier = Modifier.weight(1f)
             )
-            QuickPill(
+            HomeActionButton(
                 label = "Download",
                 icon = Icons.Rounded.Download,
-                selected = false,
-                onClick = onOpenDownloads
+                active = false,
+                onClick = onOpenDownloads,
+                modifier = Modifier.weight(1f)
             )
-            if (reportsCount > 0 && !isIncognito) {
-                QuickPill(
-                    label = "Hasil AI ($reportsCount)",
-                    icon = Icons.Rounded.AutoStories,
-                    selected = false,
-                    onClick = onOpenResults
-                )
-            }
         }
 
-        if (activeAgentCount > 0 && !isIncognito) {
-            Spacer(Modifier.height(14.dp))
+        if (!isIncognito && chatCount > 0) {
+            Spacer(Modifier.height(10.dp))
             Surface(
-                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
-                shape = RoundedCornerShape(22.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(onClick = onOpenTabs)
-                    .border(1.4.dp, Brush.linearGradient(GeminiSweepColors), RoundedCornerShape(22.dp))
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier.fillMaxWidth().clickable(onClick = onOpenChat)
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Icon(Icons.Rounded.AutoAwesome, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                    Icon(Icons.Rounded.Forum, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
                     Text(
-                        text = "$activeAgentCount agen AI sedang bekerja paralel. Ketuk untuk lihat tab.",
+                        "Lanjutkan percakapan di Chat AI ($chatCount pesan)",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        fontWeight = FontWeight.Medium
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                 }
             }
         }
 
-        Spacer(Modifier.height(22.dp))
+        Spacer(Modifier.height(28.dp))
 
-        // Auto-Frequent Shortcuts Card with Real Fetched Favicons
+        // Auto-Frequent Shortcuts (clean borderless Chrome-like 4x2 grid)
         if (!isIncognito && shortcuts.isNotEmpty()) {
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                shape = RoundedCornerShape(28.dp),
-                modifier = Modifier.fillMaxWidth()
+            val rows = shortcuts.chunked(4)
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 18.dp)) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 8.dp, vertical = 2.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Sering Dikunjungi",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Text(
-                            text = "Otomatis",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                    Spacer(Modifier.height(14.dp))
-
-                    val rows = shortcuts.chunked(4)
-                    rows.forEachIndexed { rIdx, rowItems ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceEvenly
-                        ) {
-                            rowItems.forEach { sc ->
-                                var menuOpen by remember { mutableStateOf(false) }
-                                Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                                    Column(
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(18.dp))
-                                            .combinedClickable(
-                                                onClick = { onNavigate(sc.url) },
-                                                onLongClick = { menuOpen = true }
-                                            )
-                                            .padding(horizontal = 4.dp, vertical = 8.dp)
-                                    ) {
-                                        Box {
-                                            SiteFaviconTile(
-                                                favicon = favicons[sc.host],
-                                                host = sc.host,
-                                                title = sc.title,
-                                                size = 48.dp,
-                                                cornerRadius = 16.dp
-                                            )
-                                            if (sc.pinned) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(16.dp)
-                                                        .align(Alignment.TopEnd)
-                                                        .clip(CircleShape)
-                                                        .background(MaterialTheme.colorScheme.primary),
-                                                    contentAlignment = Alignment.Center
-                                                ) {
-                                                    Icon(
-                                                        Icons.Rounded.PushPin,
-                                                        null,
-                                                        tint = MaterialTheme.colorScheme.onPrimary,
-                                                        modifier = Modifier.size(10.dp)
-                                                    )
-                                                }
+                rows.forEach { rowItems ->
+                    Row(modifier = Modifier.fillMaxWidth()) {
+                        rowItems.forEach { sc ->
+                            var menuOpen by remember { mutableStateOf(false) }
+                            Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .combinedClickable(
+                                            onClick = { onNavigate(sc.url) },
+                                            onLongClick = { menuOpen = true }
+                                        )
+                                        .padding(vertical = 8.dp, horizontal = 4.dp)
+                                ) {
+                                    Box {
+                                        SiteFaviconTile(
+                                            favicon = favicons[sc.host],
+                                            host = sc.host,
+                                            title = sc.title,
+                                            size = 48.dp,
+                                            cornerRadius = 24.dp
+                                        )
+                                        if (sc.pinned) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(15.dp)
+                                                    .align(Alignment.TopEnd)
+                                                    .clip(CircleShape)
+                                                    .background(MaterialTheme.colorScheme.primary),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(Icons.Rounded.PushPin, null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(9.dp))
                                             }
                                         }
-                                        Spacer(Modifier.height(7.dp))
-                                        Text(
-                                            text = sc.title,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            textAlign = TextAlign.Center
-                                        )
                                     }
-                                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                                        DropdownMenuItem(
-                                            text = { Text(if (sc.pinned) "Lepas sematan" else "Sematkan") },
-                                            onClick = { menuOpen = false; onTogglePinShortcut(sc.host) }
-                                        )
-                                        DropdownMenuItem(
-                                            text = { Text("Hapus dari beranda") },
-                                            onClick = { menuOpen = false; onDismissShortcut(sc.host) }
-                                        )
-                                    }
+                                    Spacer(Modifier.height(7.dp))
+                                    Text(
+                                        text = sc.title,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        textAlign = TextAlign.Center
+                                    )
+                                }
+                                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                                    DropdownMenuItem(
+                                        text = { Text(if (sc.pinned) "Lepas sematan" else "Sematkan") },
+                                        onClick = { menuOpen = false; onTogglePinShortcut(sc.host) }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Hapus shortcut") },
+                                        onClick = { menuOpen = false; onDismissShortcut(sc.host) }
+                                    )
                                 }
                             }
-                            repeat(4 - rowItems.size) {
-                                Spacer(modifier = Modifier.weight(1f))
-                            }
                         }
-                        if (rIdx < rows.lastIndex) Spacer(Modifier.height(6.dp))
+                        repeat(4 - rowItems.size) { Spacer(Modifier.weight(1f)) }
                     }
                 }
             }
@@ -451,34 +352,36 @@ fun HomeScreen(
 }
 
 @Composable
-private fun QuickPill(
+private fun HomeActionButton(
     label: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector?,
-    selected: Boolean,
-    onClick: () -> Unit
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    active: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     Surface(
-        color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
+        color = if (active) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
         shape = RoundedCornerShape(999.dp),
-        modifier = Modifier.clickable(onClick = onClick)
+        modifier = modifier.height(40.dp).clickable(onClick = onClick)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp),
+            horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            modifier = Modifier.padding(horizontal = 8.dp)
         ) {
-            if (icon != null) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(16.dp)
-                )
-            }
+            Icon(
+                icon,
+                null,
+                tint = if (active) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(Modifier.width(5.dp))
             Text(
-                text = label,
+                label,
                 style = MaterialTheme.typography.labelMedium,
-                color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
+                color = if (active) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }

@@ -169,6 +169,10 @@ open class Main : ComponentActivity() {
 
     private fun handleIncomingIntent(intent: Intent?, isInitial: Boolean) {
         if (intent == null) return
+        if (intent.getBooleanExtra("downloads", false)) {
+            externalOverlayRequest.value = AppOverlay.Downloads
+            return
+        }
         if (intent.getBooleanExtra("results", false)) {
             externalOverlayRequest.value = AppOverlay.Results
             return

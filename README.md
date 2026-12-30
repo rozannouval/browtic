@@ -1,47 +1,24 @@
-# Browtic 0.3.0
+# Browtic 0.4.0
 
 ![Browtic Icon](docs/assets/browtic-icon-v0.3.png)
 
-Browser **Agentic AI** Android modern yang dibangun ulang total menggunakan **Native Kotlin + Jetpack Compose Material 3 Expressive** dengan mesin eksekusi otonom multi-tab berbasis **Kotlin Coroutines**. Memerlukan Android 9+ dan Android System WebView mutakhir.
+Browser **Agentic AI** Android modern berbasis **Native Kotlin + Jetpack Compose Material 3 Expressive** dan **Kotlin Coroutines**. Memerlukan Android 9+ dan Android System WebView mutakhir.
 
-## Pembaruan Utama v0.3.0
+## Pembaruan Besar v0.4.0
 
-### 🤖 Live Autonomous Agentic AI (Bukan Sekadar Meninjau Hasil)
-- **Eksekusi Langsung di Layar:** Beri perintah seperti *"download anime kimetsu no yaiba di web otakudesu episode 12"* — agen langsung membuka situs, mengetik pencarian, menekan submit, masuk ke halaman detail/episode, menggulir, dan mengeklik tautan unduhan dengan **kursor & highlight animasi langsung di WebView**.
-- **Multitasking Paralel (Multi-Tab):** Untuk riset seperti *"carikan referensi banyak jurnal..."*, agen otomatis membuka beberapa tab riset secara paralel (Google Scholar, Semantic Scholar, arXiv, dll.), mengekstrak sumber, dan merangkum hasilnya lengkap dengan tautan.
-- **Indikator Multitasking Bergaya Gemini:** Saat satu atau lebih agen aktif bekerja di layar/latar belakang, **border ikon Tabs counter otomatis berputar dengan gradien warna-warni ala Gemini**.
-- **3 Mode Autopilot di Setelan:**
-  - **Tanya Dulu** — meminta persetujuan sebelum agen mulai berjalan.
-  - **Otomatis (Default)** — langsung jalan jika perintah jelas, meminta izin jika masih ragu/berisiko.
-  - **Turbo** — langsung eksekusi penuh tanpa dialog awal.
-- **Pengaman Cerdas:** Dialog konfirmasi tetap muncul sebelum setiap file diunduh (baik manual maupun lewat AI), dan agen otomatis dijeda saat menemui CAPTCHA, login, atau halaman pembayaran.
-
-### 🧩 Pemindai & Pengerjaan Soal Universal + Ringkas Halaman
-- **Deteksi Lintas Framework (`agent_dom.js`):** Mendukung `<input type="radio/checkbox">`, `<select>`, `<textarea>`, `contenteditable` essay, **custom clickable `div`/`button` option cards (React/Vue/Tailwind)**, dan penulisan dengan event `input`/`change`/`click` asli agar terdeteksi framework modern.
-- **Auto-Submit Mati Secara Default:** Browtic mengisi jawaban dengan aman tanpa menekan Kirim/Selesai kecuali Anda mengaktifkan **Kirim / Submit soal otomatis** di **Setelan → Agentic AI**.
-- **Bug Ringkas Halaman Diperbaiki:** Elemen `<input type="password">` tersembunyi (modal login/header popup) tidak lagi memblokir pembacaan artikel.
-
-### ✨ Redesign Total Material 3 Expressive (Android 17 Pixel / Chrome-feel)
-- **Native Jetpack Compose:** Menggantikan shell HTML/JS v0.2 yang kaku dengan animasi pegas organik, dynamic color (Material You), dan dukungan edge-to-edge penuh.
-- **Swipe-to-Close Tabs + Thumbnail Halaman Asli:** Kartu tab menampilkan pratinjau screenshot asli halaman web, border gradien Gemini saat dipakai AI, dan bisa ditutup dengan gestur geser samping (+ snackbar **Urungkan**).
-- **Geser Omnibox untuk Pindah Tab:** Geser kolom alamat ke kiri/kanan seperti Chrome untuk berpindah antar tab dengan haptic feedback.
-- **Shortcut Beranda Otomatis + Favicon Asli:** Dihitung otomatis dari frekuensi & kebaruan kunjungan Anda, lengkap dengan favicon asli situs yang di-cache lokal (tekan lama untuk Sematkan / Hapus).
-- **Download Manager In-App:** Menu **Download** membuka manajer unduhan langsung di dalam Browtic lengkap dengan progres bar, status, tombol Buka/Bagikan/Ulangi/Hapus, serta penerusan Cookie/User-Agent/Referer.
-- **Setelan Visual:** Setiap opsi **Mesin Telusur** dan **Penyedia AI** kini tampil dengan logo vektor masing-masing, plus kartu pratinjau visual tema **Sistem / Terang / Gelap**.
-- **Ikon Aplikasi Baru:** Simbol aperture optik presisi yang ditembus pointer navigasi otonom, lengkap dengan Adaptive Icon & Monochrome Themed Icon.
-
-## Mengapa Tanpa Rust?
-Bottleneck utama browser agentic di Android bukan komputasi berat sisi CPU, melainkan fluiditas UI sentuhan native, orkestrasi DOM WebView paralel, dan latensi API LLM. Kombinasi **Kotlin + Jetpack Compose + Coroutines** memberikan performa 60/120fps dan ukuran APK yang jauh lebih efisien tanpa kompleksitas JNI/Rust.
+- **Chrome-Style Dropdown Menu (`⋮`) & Cari di Halaman:** Menu kini muncul sebagai *dropdown* ringkas tepat di bawah ikon `⋮` seperti Chrome, lengkap dengan fitur **Cari di halaman** (*Find in Page*) inline bar (`▲ / ▼ / ×`).
+- **Instant Native Streaming Downloader:** Mengganti `DownloadManager` sistem yang kerap tersangkut di *"Menunggu..."* dengan engine streaming HTTP native + `MediaStore.Downloads`, lengkap dengan kecepatan download real-time, persentase, dan opsi **Konfirmasi sebelum mengunduh** (ON/OFF) di Setelan.
+- **Kompatibilitas Penuh Google Forms & Web Modern:** Parsing URL fleksibel (`android.net.Uri`), Chrome-compatible User-Agent, dan dukungan cookie/popup login Google agar Google Forms terbuka mulus seperti di Chrome.
+- **Notifikasi Latar Belakang (`BrowticForegroundService`):** Notifikasi progres langsung untuk unduhan aktif dan tugas AI yang berjalan di latar belakang, lengkap dengan tombol **Hentikan** untuk agen AI.
+- **Pemblokir Iklan & Popup 3-Lapis (Gaya Brave):** Filter jaringan 120+ domain iklan/popunder, perisai `onCreateWindow` terhadap iklan *fake-close* yang membuka tab baru, dan pembersih DOM otomatis (*overlay/scroll-lock*).
+- **AI Lebih Cepat & Pemindai Soal 50+ Nomor:** Waktu tunggu DOM dipangkas drastis, pemindaian **Google Forms (`listitem > radiogroup`)** diperbaiki, dan soal banyak (50–120 soal) diproses dalam **batch 8 soal** agar akurat dan terisi langsung secara bertahap sambil **mengikuti bahasa prompt pengguna**.
+- **Chat Bubble ala Gemini (`Chat & Hasil AI`):** Semua prompt dan jawaban AI kini tampil sebagai gelembung chat interaktif lengkap dengan kolom balas lanjutan, sumber klikable, dan tombol salin.
+- **Tampilan Anti-AI-Slop & Check Update GitHub Releases:** UI disederhanakan menjadi lebih tenang, rapi, dan responsif ala Pixel/Chrome, plus tombol **Periksa pembaruan** di **Setelan → Tentang Browtic**.
 
 ## Pengujian & Build
 
 ```bash
-# Tes DOM Universal & Autopilot (Playwright Edge/Chromium)
 npm install --legacy-peer-deps
 npm test
-
-# Unit Test JVM & Build APK v0.3.0
-./gradlew testDebugUnitTest assembleDebug
+./gradlew testDebugUnitTest assembleRelease
 ```
-
-Output APK berada di `build/outputs/apk/debug/` (dirilis sebagai `Browtic-0.3.apk` di GitHub Releases).

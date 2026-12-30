@@ -2,8 +2,10 @@ package id.browtic.mobile.browser
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.Message
 import android.view.View
 import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
@@ -39,7 +41,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.io.ByteArrayInputStream
-import java.net.URI
 import java.nio.charset.StandardCharsets
 
 data class BrowserUiState(
@@ -52,6 +53,11 @@ data class BrowserUiState(
     val bookmarks: List<BookmarkEntry> = emptyList(),
     val shortcuts: List<HomeShortcut> = emptyList(),
     val models: List<ModelConfig> = emptyList(),
+    val blockedAdsCount: Int = 0,
+    val findInPageActive: Boolean = false,
+    val findQuery: String = "",
+    val findActiveMatch: Int = 0,
+    val findTotalMatches: Int = 0,
     val toastMessage: String? = null,
     val closedTabUndo: ClosedTabUndo? = null
 ) {
@@ -73,6 +79,7 @@ class BrowserController(
     val faviconCache = FaviconCache(appContext, scope)
     val downloadStore = DownloadStore(appContext, scope)
     private val visitTracker = VisitTracker()
+    private val domScript by lazy { readAsset("agent_dom.js") }
 
     private val rawTabs = mutableListOf<BrowserTab>()
     private var nextTabId = 1
@@ -81,6 +88,7 @@ class BrowserController(
     private var settings = prefs.loadSettings()
     private var history = prefs.loadHistory(profile).toMutableList()
     private var bookmarks = prefs.loadBookmarks(profile).toMutableList()
+    private var blockedAdsCount = 0
 
     private val _state = MutableStateFlow(BrowserUiState())
     val state: StateFlow<BrowserUiState> = _state.asStateFlow()
@@ -93,8 +101,8 @@ class BrowserController(
     private var toastDismissJob: Job? = null
 
     init {
+        CookieManager.getInstance().setAcceptCookie(true)
         visitTracker.loadFromJson(prefs.loadVisitsJson(profile))
-        // Pre-warm starter favicons
         visitTracker.topShortcuts(8).forEach { faviconCache.getOrFetch(it.host) }
 
         scope.launch {
@@ -116,7 +124,6 @@ class BrowserController(
 
     fun getTabById(id: Int): BrowserTab? = rawTabs.firstOrNull { it.id == id && it.alive }
     fun getActiveTab(): BrowserTab? = getTabById(activeTabId) ?: rawTabs.firstOrNull { it.alive }
-    fun getAllTabs(): List<BrowserTab> = rawTabs.toList()
 
     fun emitState() {
         val iconMap = faviconCache.icons.value
@@ -134,7 +141,8 @@ class BrowserController(
                 history = history.toList(),
                 bookmarks = bookmarks.toList(),
                 shortcuts = visitTracker.topShortcuts(8),
-                models = modelStore.listModels()
+                models = modelStore.listModels(),
+                blockedAdsCount = blockedAdsCount
             )
         }
     }
@@ -185,14 +193,42 @@ class BrowserController(
         emitState()
     }
 
+    // ---------- Find in Page (Chrome-style) ----------
+    fun openFindInPage() {
+        val tab = getActiveTab() ?: return
+        if (tab.isHome) return
+        _state.update { it.copy(findInPageActive = true) }
+        if (_state.value.findQuery.isNotEmpty()) {
+            tab.webView?.findAllAsync(_state.value.findQuery)
+        }
+    }
+
+    fun updateFindQuery(query: String) {
+        _state.update { it.copy(findQuery = query, findActiveMatch = 0, findTotalMatches = 0) }
+        val wv = getActiveTab()?.webView ?: return
+        if (query.isEmpty()) wv.clearMatches()
+        else wv.findAllAsync(query)
+    }
+
+    fun findNext(forward: Boolean) {
+        getActiveTab()?.webView?.findNext(forward)
+    }
+
+    fun closeFindInPage() {
+        getActiveTab()?.webView?.clearMatches()
+        _state.update { it.copy(findInPageActive = false, findQuery = "", findActiveMatch = 0, findTotalMatches = 0) }
+    }
+
+    // ---------- Tab Operations ----------
     fun addTab(url: String = "", group: String = "", select: Boolean = true): BrowserTab {
         if (rawTabs.size >= 32) {
             showToast("Maksimal 32 tab terbuka. Tutup beberapa tab terlebih dahulu.")
             return getActiveTab()!!
         }
-        // Snapshot outgoing tab thumbnail cleanly before switching
-        if (select) getActiveTab()?.captureThumbnail()
-
+        if (select) {
+            getActiveTab()?.captureThumbnail()
+            if (_state.value.findInPageActive) closeFindInPage()
+        }
         val tab = BrowserTab(id = nextTabId++, url = "", title = "Tab baru", group = group)
         rawTabs.add(tab)
         if (select) activeTabId = tab.id
@@ -208,6 +244,7 @@ class BrowserController(
         val target = getTabById(tabId) ?: return
         if (activeTabId != tabId) {
             getActiveTab()?.captureThumbnail()
+            if (_state.value.findInPageActive) closeFindInPage()
             activeTabId = tabId
         }
         if (target.webView == null && target.url.isNotEmpty()) {
@@ -293,8 +330,8 @@ class BrowserController(
     fun navigate(input: String, tabId: Int = activeTabId) {
         val tab = getTabById(tabId) ?: return
         val target = normalizeInputToUrl(input)
-        if (!isSafeHttpsUrl(target)) {
-            showToast("Alamat URL HTTPS tidak valid.")
+        if (!isSafeWebUrl(target)) {
+            showToast("Alamat URL tidak valid.")
             return
         }
         loadUrlInTab(tab, target)
@@ -302,6 +339,7 @@ class BrowserController(
 
     fun goHome(tabId: Int = activeTabId) {
         val tab = getTabById(tabId) ?: return
+        if (_state.value.findInPageActive) closeFindInPage()
         onAgentForgetTab?.invoke(tabId)
         destroyTabWebView(tab)
         tab.alive = true
@@ -317,12 +355,16 @@ class BrowserController(
     }
 
     fun goBack(): Boolean {
+        if (_state.value.findInPageActive) {
+            closeFindInPage()
+            return true
+        }
         val tab = getActiveTab() ?: return false
         val wv = tab.webView
         return if (wv != null && wv.canGoBack()) {
             wv.goBack()
             true
-        } else if (!tab.url.isEmpty()) {
+        } else if (tab.url.isNotEmpty()) {
             goHome(tab.id)
             true
         } else if (rawTabs.size > 1) {
@@ -444,7 +486,7 @@ class BrowserController(
         if (saved.isEmpty()) return false
         var selectedId = -1
         saved.forEach { snap ->
-            if (snap.url.isNotEmpty() && !isSafeHttpsUrl(snap.url)) return@forEach
+            if (snap.url.isNotEmpty() && !isSafeWebUrl(snap.url)) return@forEach
             val tab = BrowserTab(
                 id = nextTabId++,
                 url = snap.url,
@@ -475,25 +517,65 @@ class BrowserController(
             allowContentAccess = false
             mediaPlaybackRequiresUserGesture = false
             mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+            javaScriptCanOpenWindowsAutomatically = false
+            setSupportMultipleWindows(true)
             if (isIncognito) cacheMode = WebSettings.LOAD_NO_CACHE
-            // Clean modern mobile user agent (strip "; wv" marker so sites don't degrade layouts)
-            val baseUa = userAgentString ?: ""
-            userAgentString = baseUa.replace("; wv", "")
+            // Clean Chrome-compatible mobile User-Agent so Google Forms, OAuth & modern apps work 100%
+            val rawUa = userAgentString ?: ""
+            userAgentString = rawUa
+                .replace("; wv", "")
+                .replace(Regex("Version/\\d+\\.\\d+\\s*"), "")
+                .trim()
         }
         applySettingsToWebView(wv)
 
+        wv.setFindListener { activeOrdinal, numberOfMatches, _ ->
+            _state.update {
+                it.copy(
+                    findActiveMatch = if (numberOfMatches > 0) activeOrdinal + 1 else 0,
+                    findTotalMatches = numberOfMatches
+                )
+            }
+        }
+
         wv.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                if (!request.isForMainFrame) return false
                 val target = request.url.toString()
+                if (target.startsWith("about:") || target.startsWith("data:") || target.startsWith("blob:")) return false
+
+                // Handle Android intent:// links gracefully via fallback URL
+                if (target.startsWith("intent://")) {
+                    val fallback = runCatching {
+                        Intent.parseUri(target, Intent.URI_INTENT_SCHEME).getStringExtra("browser_fallback_url")
+                    }.getOrNull()
+                    if (!fallback.isNullOrBlank() && isSafeWebUrl(fallback)) {
+                        if (!(settings.adBlockEnabled && AdBlocker.isAdOrTrackerUrl(fallback, tab.url))) {
+                            view.loadUrl(fallback)
+                        }
+                    }
+                    return true
+                }
+
+                // Brave-style ad / popunder redirect shield on main frame
+                if (request.isForMainFrame && settings.adBlockEnabled && tab.url.isNotEmpty()) {
+                    if (AdBlocker.isAdOrTrackerUrl(target, tab.url)) {
+                        blockedAdsCount++
+                        emitState()
+                        return true
+                    }
+                }
+
                 if (target.startsWith("http://")) {
+                    if (!request.isForMainFrame) return false
                     view.loadUrl("https://" + target.substring(7))
                     return true
                 }
-                return !isSafeHttpsUrl(target)
+
+                return !isSafeWebUrl(target)
             }
 
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+                val reqUrl = request.url.toString()
                 if (request.url.host == "demo.invalid") {
                     val isTwo = request.url.getQueryParameter("page") == "2"
                     val html = readAsset(if (isTwo) "two.html" else "one.html")
@@ -503,15 +585,19 @@ class BrowserController(
                         ByteArrayInputStream(html.toByteArray(StandardCharsets.UTF_8))
                     )
                 }
+                if (settings.adBlockEnabled && !request.isForMainFrame) {
+                    if (AdBlocker.isAdOrTrackerUrl(reqUrl, tab.url)) {
+                        blockedAdsCount++
+                        return AdBlocker.emptyBlockedResponse()
+                    }
+                }
                 return null
             }
 
             override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
                 if (!tab.alive || view !== tab.webView || url == null) return
-                if (!isSafeHttpsUrl(url)) {
-                    view.stopLoading()
-                    return
-                }
+                if (url.startsWith("about:") || url.startsWith("data:")) return
+                if (!isSafeWebUrl(url)) return
                 tab.url = url
                 tab.isLoading = true
                 tab.progress = 12
@@ -527,7 +613,7 @@ class BrowserController(
 
             override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
                 if (!tab.alive || view !== tab.webView || url == null) return
-                if (isSafeHttpsUrl(url)) {
+                if (isSafeWebUrl(url)) {
                     tab.url = url
                     tab.canGoBack = view.canGoBack()
                     tab.canGoForward = view.canGoForward()
@@ -537,7 +623,7 @@ class BrowserController(
 
             override fun onPageFinished(view: WebView, url: String?) {
                 if (!tab.alive || view !== tab.webView || url == null) return
-                if (!isSafeHttpsUrl(url)) return
+                if (url.startsWith("about:") || url.startsWith("data:")) return
                 tab.url = url
                 tab.isLoading = false
                 tab.progress = 100
@@ -557,9 +643,14 @@ class BrowserController(
                     faviconCache.getOrFetch(url)
                 }
 
-                // Capture fresh live thumbnail slightly after layout settles
+                // Brave-style cosmetic ad & sticky overlay cleaner right after load
+                if (settings.adBlockEnabled && !url.startsWith("https://demo.invalid/")) {
+                    view.evaluateJavascript("($domScript)('clean_ads', {})", null)
+                }
+
+                // Refresh live tab thumbnail once laid out
                 scope.launch {
-                    delay(280)
+                    delay(260)
                     if (tab.alive && tab.id == activeTabId) {
                         tab.captureThumbnail()
                         emitState()
@@ -596,6 +687,54 @@ class BrowserController(
                 emitState()
             }
 
+            // Brave-style popup / fake-close tab-hijack shield!
+            override fun onCreateWindow(
+                view: WebView,
+                isDialog: Boolean,
+                isUserGesture: Boolean,
+                resultMsg: Message?
+            ): Boolean {
+                if (resultMsg == null) return false
+                // Block unsolicited non-user-gesture popups immediately!
+                if (settings.adBlockEnabled && !isUserGesture) {
+                    blockedAdsCount++
+                    emitState()
+                    return false
+                }
+                val transport = resultMsg.obj as? WebView.WebViewTransport ?: return false
+                val probe = WebView(appContext)
+                probe.webViewClient = object : WebViewClient() {
+                    override fun shouldOverrideUrlLoading(v: WebView, req: WebResourceRequest): Boolean {
+                        val target = req.url.toString()
+                        if (settings.adBlockEnabled && AdBlocker.isSuspiciousPopupUrl(target, tab.url)) {
+                            blockedAdsCount++
+                            showToast("Popup iklan diblokir ($blockedAdsCount)")
+                            emitState()
+                        } else if (isSafeWebUrl(target)) {
+                            addTab(target, select = true)
+                        }
+                        v.destroy()
+                        return true
+                    }
+
+                    override fun onPageStarted(v: WebView, url: String?, favicon: Bitmap?) {
+                        val target = url.orEmpty()
+                        if (settings.adBlockEnabled && AdBlocker.isSuspiciousPopupUrl(target, tab.url)) {
+                            blockedAdsCount++
+                            showToast("Popup iklan diblokir ($blockedAdsCount)")
+                            emitState()
+                        } else if (isSafeWebUrl(target)) {
+                            addTab(target, select = true)
+                        }
+                        v.stopLoading()
+                        v.destroy()
+                    }
+                }
+                transport.webView = probe
+                resultMsg.sendToTarget()
+                return true
+            }
+
             override fun onShowFileChooser(
                 webView: WebView,
                 filePathCallback: ValueCallback<Array<Uri>>,
@@ -606,17 +745,21 @@ class BrowserController(
         }
 
         wv.setDownloadListener { url, userAgent, contentDisposition, mimetype, contentLength ->
-            if (!isSafeHttpsUrl(url)) {
+            if (!isSafeWebUrl(url)) {
                 showToast("Format tautan unduhan tidak didukung.")
                 return@setDownloadListener
             }
-            downloadStore.requestConfirmation(
+            downloadStore.requestOrStartDownload(
                 url = url,
                 userAgent = userAgent.orEmpty(),
                 contentDisposition = contentDisposition.orEmpty(),
                 mimeType = mimetype.orEmpty(),
                 referer = tab.url,
-                contentLength = contentLength
+                contentLength = contentLength,
+                confirmBeforeDownload = settings.confirmBeforeDownload,
+                onStartedImmediately = { name ->
+                    showToast("Mengunduh $name…")
+                }
             )
         }
 
@@ -634,11 +777,12 @@ class BrowserController(
         } else {
             View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
         }
+        CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(wv, !isIncognito && settings.thirdPartyCookies)
     }
 
     fun loadUrlInTab(tab: BrowserTab, url: String) {
-        if (!isSafeHttpsUrl(url)) return
+        if (!isSafeWebUrl(url)) return
         tab.url = url
         tab.title = runCatching { Uri.parse(url).host?.removePrefix("www.") }.getOrNull() ?: url
         tab.isLoading = true
@@ -683,11 +827,11 @@ class BrowserController(
     }
 
     companion object {
-        fun isSafeHttpsUrl(raw: String): Boolean = try {
-            val u = URI(raw)
-            u.scheme == "https" && !u.host.isNullOrBlank() && u.rawUserInfo == null && !raw.contains('\\')
-        } catch (_: Exception) {
-            false
-        }
+        // Uses permissive android.net.Uri so Google Forms / OAuth / complex query strings ALWAYS work!
+        fun isSafeWebUrl(raw: String): Boolean = runCatching {
+            val u = Uri.parse(raw.trim())
+            val scheme = u.scheme?.lowercase()
+            (scheme == "https" || scheme == "http") && !u.host.isNullOrBlank()
+        }.getOrDefault(false)
     }
 }

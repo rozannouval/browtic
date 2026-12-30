@@ -26,10 +26,16 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Person
@@ -40,6 +46,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
@@ -47,12 +54,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -67,6 +78,13 @@ fun BrowserTopBar(
     isIncognito: Boolean,
     profileName: String,
     reduceMotion: Boolean,
+    findActive: Boolean,
+    findQuery: String,
+    findActiveMatch: Int,
+    findTotalMatches: Int,
+    onFindQueryChange: (String) -> Unit,
+    onFindNext: (Boolean) -> Unit,
+    onCloseFind: () -> Unit,
     onHomeClick: () -> Unit,
     onAddressClick: () -> Unit,
     onAiClick: () -> Unit,
@@ -75,6 +93,7 @@ fun BrowserTopBar(
     onMenuClick: () -> Unit,
     onProfileClick: () -> Unit,
     onSwipeTab: (Int) -> Unit,
+    overflowMenuContent: @Composable () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val haptics = LocalHapticFeedback.current
@@ -85,217 +104,264 @@ fun BrowserTopBar(
             .fillMaxWidth()
             .background(MaterialTheme.colorScheme.surface)
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(60.dp)
-                .padding(horizontal = 6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconButton(onClick = onHomeClick, modifier = Modifier.size(42.dp)) {
-                Icon(
-                    imageVector = Icons.Rounded.Home,
-                    contentDescription = "Beranda",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(22.dp)
-                )
-            }
+        if (findActive) {
+            val requester = remember { FocusRequester() }
+            LaunchedEffect(Unit) { requester.requestFocus() }
 
-            if (tab.isHome) {
-                Spacer(modifier = Modifier.weight(1f))
-                if (isIncognito) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        shape = CircleShape,
-                        modifier = Modifier.padding(end = 4.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(Icons.Rounded.VisibilityOff, null, modifier = Modifier.size(15.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Samaran", style = MaterialTheme.typography.labelMedium)
-                        }
-                    }
-                } else {
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primaryContainer)
-                            .clickable(onClick = onProfileClick),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (profileName.isNotBlank()) {
-                            Text(
-                                text = profileName.first().uppercaseChar().toString(),
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 14.sp
-                            )
-                        } else {
-                            Icon(
-                                Icons.Rounded.Person,
-                                contentDescription = "Profil",
-                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.size(19.dp)
-                            )
-                        }
-                    }
-                }
-                Spacer(modifier = Modifier.width(2.dp))
-            } else {
-                // Swipeable Chrome-style Omnibox Pill
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(58.dp)
+                    .padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
                     shape = RoundedCornerShape(999.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(42.dp)
-                        .padding(horizontal = 2.dp)
-                        .pointerInput(tabCount) {
-                            detectHorizontalDragGestures(
-                                onDragStart = { dragAccum = 0f },
-                                onDragEnd = {
-                                    if (dragAccum > 68f) {
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        onSwipeTab(-1)
-                                    } else if (dragAccum < -68f) {
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        onSwipeTab(1)
-                                    }
-                                    dragAccum = 0f
-                                },
-                                onHorizontalDrag = { _, dragAmount -> dragAccum += dragAmount }
-                            )
-                        }
+                    modifier = Modifier.weight(1f).height(42.dp)
                 ) {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable(onClick = onAddressClick)
-                            .padding(start = 12.dp, end = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        modifier = Modifier.padding(horizontal = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            imageVector = if (isIncognito) Icons.Rounded.VisibilityOff else Icons.Rounded.Lock,
-                            contentDescription = null,
-                            tint = if (tab.agentBadge.isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Text(
-                            text = tab.displayHost,
-                            style = MaterialTheme.typography.bodyMedium.copy(
-                                fontWeight = FontWeight.Medium,
-                                color = MaterialTheme.colorScheme.onSurface
-                            ),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Box(
-                            modifier = Modifier
-                                .size(34.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    if (tab.agentBadge.isActive) MaterialTheme.colorScheme.primaryContainer
-                                    else MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.7f)
+                        Box(modifier = Modifier.weight(1f)) {
+                            if (findQuery.isEmpty()) {
+                                Text(
+                                    "Cari di halaman…",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
-                                .clickable(onClick = onAiClick),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.AutoAwesome,
-                                contentDescription = "Perintah AI",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(18.dp)
+                            }
+                            BasicTextField(
+                                value = findQuery,
+                                onValueChange = onFindQueryChange,
+                                singleLine = true,
+                                textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface),
+                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                keyboardActions = KeyboardActions(onSearch = { onFindNext(true) }),
+                                modifier = Modifier.fillMaxWidth().focusRequester(requester)
+                            )
+                        }
+                        if (findQuery.isNotEmpty()) {
+                            Text(
+                                text = "$findActiveMatch/$findTotalMatches",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(start = 6.dp)
                             )
                         }
                     }
                 }
+                IconButton(onClick = { onFindNext(false) }, modifier = Modifier.size(38.dp)) {
+                    Icon(Icons.Rounded.KeyboardArrowUp, "Sebelumnya")
+                }
+                IconButton(onClick = { onFindNext(true) }, modifier = Modifier.size(38.dp)) {
+                    Icon(Icons.Rounded.KeyboardArrowDown, "Berikutnya")
+                }
+                IconButton(onClick = onCloseFind, modifier = Modifier.size(38.dp)) {
+                    Icon(Icons.Rounded.Close, "Tutup")
+                }
             }
+        } else {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(58.dp)
+                    .padding(horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = onHomeClick, modifier = Modifier.size(40.dp)) {
+                    Icon(
+                        imageVector = Icons.Rounded.Home,
+                        contentDescription = "Beranda",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(21.dp)
+                    )
+                }
 
-            IconButton(onClick = onNewTabClick, modifier = Modifier.size(40.dp)) {
-                Icon(
-                    imageVector = Icons.Rounded.Add,
-                    contentDescription = "Tab baru",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(23.dp)
+                if (tab.isHome) {
+                    Spacer(modifier = Modifier.weight(1f))
+                    if (isIncognito) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            shape = CircleShape,
+                            modifier = Modifier.padding(end = 4.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Rounded.VisibilityOff, null, modifier = Modifier.size(14.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Samaran", style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .size(32.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primaryContainer)
+                                .clickable(onClick = onProfileClick),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (profileName.isNotBlank()) {
+                                Text(
+                                    text = profileName.first().uppercaseChar().toString(),
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 13.sp
+                                )
+                            } else {
+                                Icon(
+                                    Icons.Rounded.Person,
+                                    contentDescription = "Profil",
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.width(2.dp))
+                } else {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        shape = RoundedCornerShape(999.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(42.dp)
+                            .padding(horizontal = 2.dp)
+                            .pointerInput(tabCount) {
+                                detectHorizontalDragGestures(
+                                    onDragStart = { dragAccum = 0f },
+                                    onDragEnd = {
+                                        if (dragAccum > 68f) {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onSwipeTab(-1)
+                                        } else if (dragAccum < -68f) {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onSwipeTab(1)
+                                        }
+                                        dragAccum = 0f
+                                    },
+                                    onHorizontalDrag = { _, dragAmount -> dragAccum += dragAmount }
+                                )
+                            }
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(onClick = onAddressClick)
+                                .padding(start = 12.dp, end = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (isIncognito) Icons.Rounded.VisibilityOff else Icons.Rounded.Lock,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = tab.displayHost,
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    color = MaterialTheme.colorScheme.onSurface
+                                ),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            IconButton(
+                                onClick = onAiClick,
+                                modifier = Modifier.size(34.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AutoAwesome,
+                                    contentDescription = "Perintah AI",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                IconButton(onClick = onNewTabClick, modifier = Modifier.size(40.dp)) {
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = "Tab baru",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+
+                GeminiTabsIcon(
+                    tabCount = tabCount,
+                    activeAgentCount = activeAgentCount,
+                    reduceMotion = reduceMotion,
+                    onClick = onTabsClick
                 )
-            }
 
-            GeminiTabsIcon(
-                tabCount = tabCount,
-                activeAgentCount = activeAgentCount,
-                reduceMotion = reduceMotion,
-                onClick = onTabsClick
-            )
-
-            IconButton(onClick = onMenuClick, modifier = Modifier.size(40.dp)) {
-                Icon(
-                    imageVector = Icons.Rounded.MoreVert,
-                    contentDescription = "Menu",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(22.dp)
-                )
+                // Anchor the Chrome-style DropdownMenu directly to the ⋮ IconButton
+                Box {
+                    IconButton(onClick = onMenuClick, modifier = Modifier.size(40.dp)) {
+                        Icon(
+                            imageVector = Icons.Rounded.MoreVert,
+                            contentDescription = "Menu",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(21.dp)
+                        )
+                    }
+                    overflowMenuContent()
+                }
             }
         }
 
-        // Expressive progress / Gemini agent rail directly beneath toolbar
         AnimatedVisibility(
             visible = tab.agentBadge.isActive || (tab.isLoading && !tab.isHome),
-            enter = fadeIn(tween(150)),
-            exit = fadeOut(tween(240))
+            enter = fadeIn(tween(120)),
+            exit = fadeOut(tween(220))
         ) {
             if (tab.agentBadge.isActive) {
-                GeminiRail(reduceMotion = reduceMotion)
+                val infinite = rememberInfiniteTransition(label = "agent_rail")
+                val shift by infinite.animateFloat(
+                    initialValue = -1f,
+                    targetValue = 1.5f,
+                    animationSpec = infiniteRepeatable(tween(1400, easing = LinearEasing), RepeatMode.Restart),
+                    label = "rail_shift"
+                )
+                Canvas(modifier = Modifier.fillMaxWidth().height(2.5.dp)) {
+                    val start = if (reduceMotion) 0f else size.width * shift
+                    drawRect(
+                        brush = Brush.linearGradient(
+                            colors = GeminiSweepColors,
+                            start = Offset(start - size.width * 0.4f, 0f),
+                            end = Offset(start + size.width * 0.7f, 0f)
+                        )
+                    )
+                }
             } else {
-                val animatedProgress by animateFloatAsState(
-                    targetValue = (tab.progress / 100f).coerceIn(0.05f, 1f),
-                    animationSpec = tween(220),
+                val p by animateFloatAsState(
+                    targetValue = (tab.progress / 100f).coerceIn(0.06f, 1f),
+                    animationSpec = tween(180),
                     label = "page_progress"
                 )
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(2.5.dp)
+                        .height(2.dp)
                         .background(MaterialTheme.colorScheme.surfaceContainerHighest)
                 ) {
                     Box(
                         modifier = Modifier
-                            .fillMaxWidth(animatedProgress)
-                            .height(2.5.dp)
+                            .fillMaxWidth(p)
+                            .height(2.dp)
                             .background(MaterialTheme.colorScheme.primary)
                     )
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun GeminiRail(reduceMotion: Boolean) {
-    val infinite = rememberInfiniteTransition(label = "gemini_rail")
-    val shift by infinite.animateFloat(
-        initialValue = -1f,
-        targetValue = 1.5f,
-        animationSpec = infiniteRepeatable(tween(1400, easing = LinearEasing), RepeatMode.Restart),
-        label = "rail_shift"
-    )
-    Canvas(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(3.dp)
-    ) {
-        val start = if (reduceMotion) 0f else size.width * shift
-        drawRect(
-            brush = Brush.linearGradient(
-                colors = GeminiSweepColors,
-                start = Offset(start - size.width * 0.4f, 0f),
-                end = Offset(start + size.width * 0.7f, 0f)
-            )
-        )
     }
 }

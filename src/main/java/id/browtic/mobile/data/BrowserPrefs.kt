@@ -117,7 +117,10 @@ data class BrowserSettings(
     val safeBrowsing: Boolean = true,
     val systemAutofill: Boolean = true,
     val notifyOnDone: Boolean = true,
-    // Agentic AI v0.3 settings
+    val confirmBeforeDownload: Boolean = true,
+    val adBlockEnabled: Boolean = true,
+    val preferredLanguage: String = "",
+    // Agentic AI v0.4 settings
     val autopilotMode: AutopilotMode = AutopilotMode.AUTO,
     val watchAgent: Boolean = true,
     val autoFillQuiz: Boolean = true,
@@ -178,6 +181,9 @@ data class BrowserSettings(
         put("safe", safeBrowsing)
         put("fill", systemAutofill)
         put("notify", notifyOnDone)
+        put("confirmDownload", confirmBeforeDownload)
+        put("adBlock", adBlockEnabled)
+        put("preferredLanguage", preferredLanguage)
         put("autopilotMode", autopilotMode.id)
         put("watch", watchAgent)
         put("write", autoFillQuiz)
@@ -214,6 +220,9 @@ data class BrowserSettings(
                 safeBrowsing = json.optBoolean("safe", true),
                 systemAutofill = json.optBoolean("fill", true),
                 notifyOnDone = json.optBoolean("notify", true),
+                confirmBeforeDownload = json.optBoolean("confirmDownload", true),
+                adBlockEnabled = json.optBoolean("adBlock", true),
+                preferredLanguage = json.optString("preferredLanguage", ""),
                 autopilotMode = autopilotMode,
                 watchAgent = json.optBoolean("watch", true),
                 // In v0.3 autoFillQuiz defaults to true (fill answers visibly), while autoSubmit is strictly false!

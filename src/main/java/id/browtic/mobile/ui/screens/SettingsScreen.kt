@@ -21,9 +21,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import kotlinx.coroutines.launch
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
@@ -99,6 +100,7 @@ fun SettingsScreen(
     editingModel: ModelConfig?,
     profileName: String,
     isIncognito: Boolean,
+    blockedAdsCount: Int,
     onNavigatePage: (SettingsPage) -> Unit,
     onEditModel: (ModelConfig?) -> Unit,
     onBack: () -> Unit,
@@ -112,6 +114,7 @@ fun SettingsScreen(
     onOpenSystemNotifications: () -> Unit,
     onOpenClearData: () -> Unit,
     onOpenDemoQuiz: () -> Unit,
+    onOpenUrlExternal: (String) -> Unit,
     onToast: (String) -> Unit
 ) {
     Scaffold(
@@ -120,7 +123,7 @@ fun SettingsScreen(
             TopAppBar(
                 title = { Text(page.title) },
                 navigationIcon = {
-                    IconButton(onClick = onBack) { Icon(Icons.Rounded.ArrowBack, "Kembali") }
+                    IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Kembali") }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background)
             )
@@ -172,6 +175,7 @@ fun SettingsScreen(
                 )
                 SettingsPage.PRIVACY -> PrivacySettingsView(
                     settings = settings,
+                    blockedAdsCount = blockedAdsCount,
                     onUpdateSettings = onUpdateSettings,
                     onOpenClearData = onOpenClearData
                 )
@@ -181,7 +185,10 @@ fun SettingsScreen(
                     onChoose = onChooseProfile,
                     onLogout = onLogoutProfile
                 )
-                SettingsPage.ABOUT -> AboutSettingsView(onOpenDemoQuiz = onOpenDemoQuiz)
+                SettingsPage.ABOUT -> AboutSettingsView(
+                    onOpenDemoQuiz = onOpenDemoQuiz,
+                    onOpenUrlExternal = onOpenUrlExternal
+                )
             }
         }
     }
@@ -219,7 +226,7 @@ private fun SettingsRootList(
         RowSpec("Browser default", "Buka tautan dari aplikasi lain di Browtic", Icons.Rounded.Language, onClick = onSetDefaultBrowser),
         RowSpec("Isi otomatis & sandi", "Gunakan layanan isi otomatis Android", Icons.Rounded.Key, onClick = onOpenAutofill),
         RowSpec("Notifikasi", "Pemberitahuan tugas AI selesai", Icons.Rounded.Notifications, onClick = onOpenSystemNotifications),
-        RowSpec("Tentang Browtic", "Versi 0.3.0 · Demo dua halaman soal", Icons.Rounded.Info, leading = { BrowticEmblem(size = 34.dp) }) {
+        RowSpec("Tentang Browtic", "Versi 0.4.0 · Cek pembaruan & demo", Icons.Rounded.Info, leading = { BrowticEmblem(size = 34.dp) }) {
             onNavigate(SettingsPage.ABOUT)
         }
     )
@@ -758,6 +765,7 @@ private fun AppearanceSettingsView(
 @Composable
 private fun PrivacySettingsView(
     settings: BrowserSettings,
+    blockedAdsCount: Int,
     onUpdateSettings: ((BrowserSettings) -> BrowserSettings) -> Unit,
     onOpenClearData: () -> Unit
 ) {
@@ -768,6 +776,23 @@ private fun PrivacySettingsView(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        SectionLabel("Iklan & Unduhan")
+        Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shape = RoundedCornerShape(24.dp)) {
+            Column {
+                SwitchRow(
+                    "Pemblokir iklan & popup (gaya Brave)",
+                    "Otomatis memblokir iklan, overlay, & tab popup bandel ($blockedAdsCount diblokir)",
+                    settings.adBlockEnabled
+                ) { v -> onUpdateSettings { it.copy(adBlockEnabled = v) } }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                SwitchRow(
+                    "Konfirmasi sebelum mengunduh",
+                    "Matikan agar file langsung diunduh tanpa dialog izin",
+                    settings.confirmBeforeDownload
+                ) { v -> onUpdateSettings { it.copy(confirmBeforeDownload = v) } }
+            }
+        }
+        SectionLabel("Privasi")
         Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shape = RoundedCornerShape(24.dp)) {
             Column {
                 SwitchRow("Simpan histori & shortcut otomatis", "Catat situs yang paling sering dikunjungi", settings.saveHistory) { v ->
@@ -835,23 +860,85 @@ private fun ProfileSettingsView(
 }
 
 @Composable
-private fun AboutSettingsView(onOpenDemoQuiz: () -> Unit) {
+private fun AboutSettingsView(
+    onOpenDemoQuiz: () -> Unit,
+    onOpenUrlExternal: (String) -> Unit
+) {
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var checking by remember { mutableStateOf(false) }
+    var statusText by remember { mutableStateOf<String?>(null) }
+    var updateInfo by remember { mutableStateOf<id.browtic.mobile.data.UpdateInfo?>(null) }
+
     Column(
-        modifier = Modifier.fillMaxSize().padding(24.dp),
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Spacer(Modifier.height(16.dp))
-        BrowticEmblem(size = 84.dp)
-        Text("Browtic 0.3.0", style = MaterialTheme.typography.headlineMedium)
+        Spacer(Modifier.height(12.dp))
+        BrowticEmblem(size = 80.dp)
+        Text("Browtic 0.4.0", style = MaterialTheme.typography.headlineMedium)
         Text(
-            "Agentic Mobile Browser · Jetpack Compose Material 3 Expressive · Autonomous Multi-Tab Coroutines",
+            "Agentic Mobile Browser · Material 3 Expressive · Instant Downloader · Brave-style AdBlocker",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(8.dp))
+
+        Button(
+            onClick = {
+                checking = true
+                statusText = null
+                scope.launch {
+                    val res = id.browtic.mobile.data.UpdateChecker.checkLatestRelease("0.4.0")
+                    checking = false
+                    res.onSuccess { info ->
+                        updateInfo = info
+                        statusText = if (info.hasUpdate) {
+                            "Pembaruan tersedia: v${info.latestVersion}"
+                        } else {
+                            "Browtic 0.4.0 sudah versi terbaru!"
+                        }
+                    }.onFailure { err ->
+                        statusText = err.message ?: "Gagal memeriksa pembaruan."
+                    }
+                }
+            },
+            enabled = !checking,
+            shape = RoundedCornerShape(999.dp),
+            modifier = Modifier.fillMaxWidth().height(48.dp)
+        ) {
+            Text(if (checking) "Memeriksa…" else "Periksa pembaruan")
+        }
+
+        if (statusText != null) {
+            Surface(
+                color = if (updateInfo?.hasUpdate == true) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+                shape = RoundedCornerShape(20.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(statusText!!, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    updateInfo?.takeIf { it.hasUpdate }?.let { info ->
+                        if (info.releaseNotes.isNotBlank()) {
+                            Text(info.releaseNotes.take(280), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Button(
+                            onClick = { onOpenUrlExternal(info.releaseUrl) },
+                            shape = RoundedCornerShape(999.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Buka GitHub Release v${info.latestVersion}")
+                        }
+                    }
+                }
+            }
+        }
+
         Surface(
-            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
             shape = RoundedCornerShape(22.dp),
             modifier = Modifier.fillMaxWidth().clickable(onClick = onOpenDemoQuiz)
         ) {

@@ -4,7 +4,7 @@
   const clean = (s) => String(s || '').replace(/\s+/g, ' ').trim();
   const safeLower = (s) => clean(s).toLowerCase();
 
-  function isVisible(el) {
+  function isLayoutVisible(el) {
     if (!el || el.nodeType !== 1) return false;
     if (el.hidden || el.getAttribute('aria-hidden') === 'true') return false;
     const style = window.getComputedStyle(el);
@@ -45,8 +45,75 @@
     return results;
   }
 
+  // ---------- BRAVE-STYLE COSMETIC AD & STUBBORN OVERLAY CLEANER ----------
+  function cleanAds() {
+    let removed = 0;
+    const adSelectors = [
+      'ins.adsbygoogle',
+      'iframe[src*="doubleclick" i]',
+      'iframe[src*="googlesyndication" i]',
+      'iframe[src*="exoclick" i]',
+      'iframe[src*="popads" i]',
+      'iframe[src*="adsterra" i]',
+      'iframe[src*="highcpmgate" i]',
+      'iframe[id*="google_ads" i]',
+      '[id*="ad-overlay" i]',
+      '[class*="ad-overlay" i]',
+      '[class*="popup-ads" i]',
+      '[class*="floating-ads" i]',
+      '[class*="sticky-ad" i]',
+      '[class*="ads-popup" i]',
+      '[id*="floating-banner" i]',
+      '.iklanslot', '.banner-iklan', '.iklan-tengah', '.iklan-bawah', '.ads-floating',
+      '[data-ad-slot]', '[data-ad-client]'
+    ];
+    for (const sel of adSelectors) {
+      try {
+        document.querySelectorAll(sel).forEach((el) => {
+          el.remove();
+          removed++;
+        });
+      } catch (_) {}
+    }
+
+    // Remove stubborn full-screen ad clickjacking overlays / fake-close traps
+    const vw = window.innerWidth || 390;
+    const vh = window.innerHeight || 800;
+    const adHrefRe = /doubleclick|googlesyndication|popads|popcash|propeller|exoclick|adsterra|highcpm|monetag|bet365|1xbet|slot|casino|judi|shrtfly|ouo\.io|clickadu/i;
+
+    for (const el of document.querySelectorAll('div, section, aside')) {
+      if (el.id && el.id.startsWith('__browtic_')) continue;
+      if (el.closest('form, [role="dialog"][aria-label*="login" i]')) continue;
+      const st = window.getComputedStyle(el);
+      if (st.position !== 'fixed' && st.position !== 'absolute') continue;
+      const z = parseInt(st.zIndex, 10) || 0;
+      if (z < 900) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width < vw * 0.55 || r.height < vh * 0.35) continue;
+
+      const txt = safeLower(el.innerText);
+      const links = Array.from(el.querySelectorAll('a[href]'));
+      const hasAdLink = links.some((a) => adHrefRe.test(a.href || ''));
+      const isTransparentTrap = txt.length === 0 && (st.backgroundColor === 'rgba(0, 0, 0, 0)' || st.backgroundColor === 'transparent' || parseFloat(st.opacity) < 0.08);
+      const hasAdKeyword = /\b(iklan|advertisement|sponsored|tutup iklan|lewati iklan|close ad|skip ad)\b/i.test(txt) && txt.length < 280;
+
+      if (hasAdLink || isTransparentTrap || hasAdKeyword) {
+        el.remove();
+        removed++;
+      }
+    }
+
+    // Restore scrolling if an ad modal locked it
+    if (document.documentElement && document.documentElement.style.overflow === 'hidden') {
+      document.documentElement.style.overflow = '';
+    }
+    if (document.body && document.body.style.overflow === 'hidden') {
+      document.body.style.overflow = '';
+    }
+    return { removed };
+  }
+
   function detectBlocker(mode) {
-    // 1. Visible CAPTCHA widgets
     const captchaSelectors = [
       'iframe[src*="captcha" i]',
       'iframe[src*="recaptcha" i]',
@@ -60,7 +127,7 @@
     for (const sel of captchaSelectors) {
       for (const el of deepQueryAll(sel)) {
         const rect = el.getBoundingClientRect();
-        if (isVisible(el) && rect.width > 30 && rect.height > 25) {
+        if (isLayoutVisible(el) && rect.width > 30 && rect.height > 25) {
           return {
             type: 'captcha',
             message: 'Verifikasi manusia (CAPTCHA) terdeteksi. Selesaikan verifikasi di layar lalu ketuk Lanjutkan.'
@@ -80,42 +147,36 @@
       };
     }
 
-    // 2. For article extraction, NEVER block because of login forms / hidden modals
-    // unless the whole page has virtually no content.
-    if (mode === 'extract') {
-      return null;
-    }
+    if (mode === 'extract') return null;
 
-    // 3. Visible payment checkout wall
-    const ccInputs = deepQueryAll('input[autocomplete^="cc-"], input[name*="cardnumber" i], input[name*="card_number" i], input[name*="cvv" i], input[name*="cvc" i]');
+    // Payment wall check
+    const ccInputs = deepQueryAll('input[autocomplete^="cc-"], input[name*="cardnumber" i], input[name*="card_number" i], input[name*="cvv" i]');
     for (const el of ccInputs) {
-      if (isVisible(el)) {
+      if (isLayoutVisible(el)) {
         const r = el.getBoundingClientRect();
         if (r.width > 40 && r.height > 18) {
           return {
             type: 'payment',
-            message: 'Halaman pembayaran terdeteksi. Browtic berhenti otomatis agar Anda dapat meninjau transaksi secara manual.'
+            message: 'Halaman pembayaran terdeteksi. Browtic berhenti otomatis demi keamanan Anda.'
           };
         }
       }
     }
 
-    // 4. Visible primary login wall (ignores hidden modals & tiny header login popups)
-    const pwInputs = deepQueryAll('input[type="password"]');
-    const visiblePw = pwInputs.filter((el) => {
-      if (!isVisible(el)) return false;
-      const r = el.getBoundingClientRect();
-      if (r.width < 80 || r.height < 20) return false;
-      if (el.closest('header, nav, [role="banner"]')) return false;
-      return true;
-    });
-    if (visiblePw.length > 0 && bodyText.length < 2200) {
-      return {
-        type: 'login',
-        message: 'Halaman memerlukan login. Masuk secara manual lalu ketuk Lanjutkan.'
-      };
+    // Only treat as login wall on short dedicated login pages (never on Google Forms / articles)
+    if (!/docs\.google\.com\/forms/i.test(location.href)) {
+      const pwInputs = deepQueryAll('input[type="password"]').filter((el) => {
+        if (!isLayoutVisible(el)) return false;
+        const r = el.getBoundingClientRect();
+        return r.width >= 80 && r.height >= 20 && !el.closest('header, nav, [role="banner"]');
+      });
+      if (pwInputs.length > 0 && bodyText.length < 1800) {
+        return {
+          type: 'login',
+          message: 'Halaman memerlukan login. Masuk secara manual lalu ketuk Lanjutkan.'
+        };
+      }
     }
-
     return null;
   }
 
@@ -125,59 +186,39 @@
       style.id = '__browtic_style';
       style.textContent = `
         #__browtic_cursor {
-          position: fixed;
-          left: 0; top: 0;
-          width: 24px; height: 24px;
-          pointer-events: none;
-          z-index: 2147483647;
+          position: fixed; left: 0; top: 0; width: 22px; height: 22px;
+          pointer-events: none; z-index: 2147483647;
           transform: translate(-100px, -100px);
-          transition: transform 340ms cubic-bezier(0.22, 1, 0.36, 1), opacity 220ms ease;
-          filter: drop-shadow(0 3px 10px rgba(92, 225, 230, 0.65));
+          transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms ease;
+          filter: drop-shadow(0 2px 8px rgba(74, 84, 200, 0.55));
           opacity: 0;
         }
         #__browtic_ring {
-          position: fixed;
-          left: 0; top: 0;
-          width: 0; height: 0;
-          border-radius: 14px;
-          border: 2.5px solid #5CE1E6;
-          box-shadow: 0 0 0 4px rgba(124, 140, 255, 0.32), 0 0 22px rgba(92, 225, 230, 0.55);
-          pointer-events: none;
-          z-index: 2147483646;
-          transition: all 280ms cubic-bezier(0.22, 1, 0.36, 1), opacity 240ms ease;
+          position: fixed; left: 0; top: 0; width: 0; height: 0;
+          border-radius: 12px; border: 2px solid #5B6CF9;
+          box-shadow: 0 0 0 3px rgba(91, 108, 249, 0.25);
+          pointer-events: none; z-index: 2147483646;
+          transition: all 240ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms ease;
           opacity: 0;
         }
         #__browtic_toast {
-          position: fixed;
-          left: 50%;
-          top: 14px;
-          transform: translateX(-50%);
-          background: rgba(15, 16, 32, 0.92);
-          color: #F6F4FF;
-          border: 1px solid rgba(124, 140, 255, 0.6);
-          border-radius: 999px;
-          padding: 7px 14px;
+          position: fixed; left: 50%; top: 12px; transform: translateX(-50%);
+          background: rgba(15, 16, 32, 0.92); color: #F6F4FF;
+          border-radius: 999px; padding: 6px 14px;
           font: 600 12px/1.2 -apple-system, Roboto, sans-serif;
-          letter-spacing: 0.1px;
-          z-index: 2147483647;
-          pointer-events: none;
-          box-shadow: 0 8px 24px rgba(0,0,0,0.35);
-          max-width: 86vw;
-          white-space: nowrap;
-          overflow: hidden;
-          text-overflow: ellipsis;
-          opacity: 0;
-          transition: opacity 220ms ease;
+          z-index: 2147483647; pointer-events: none;
+          box-shadow: 0 4px 16px rgba(0,0,0,0.3);
+          max-width: 86vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+          opacity: 0; transition: opacity 180ms ease;
         }
       `;
       (document.head || document.documentElement).appendChild(style);
     }
-
     let cursor = document.getElementById('__browtic_cursor');
     if (!cursor) {
       cursor = document.createElement('div');
       cursor.id = '__browtic_cursor';
-      cursor.innerHTML = '<svg viewBox="0 0 24 24" width="24" height="24"><defs><linearGradient id="btg" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="#7C8CFF"/><stop offset="1" stop-color="#5CE1E6"/></linearGradient></defs><path d="M3 2l16 9-7.5 1.8L9 20z" fill="url(#btg)" stroke="#0F1020" stroke-width="1.4" stroke-linejoin="round"/></svg>';
+      cursor.innerHTML = '<svg viewBox="0 0 24 24" width="22" height="22"><path d="M3 2l16 9-7.5 1.8L9 20z" fill="#5B6CF9" stroke="#FFFFFF" stroke-width="1.5" stroke-linejoin="round"/></svg>';
       document.documentElement.appendChild(cursor);
     }
     let ring = document.getElementById('__browtic_ring');
@@ -199,18 +240,13 @@
     try {
       const { cursor, ring, toast } = ensureVisuals();
       const rect = el.getBoundingClientRect();
-      const pad = 4;
-      ring.style.left = Math.max(0, rect.left - pad) + 'px';
-      ring.style.top = Math.max(0, rect.top - pad) + 'px';
-      ring.style.width = Math.max(16, rect.width + pad * 2) + 'px';
-      ring.style.height = Math.max(16, rect.height + pad * 2) + 'px';
+      ring.style.left = Math.max(0, rect.left - 3) + 'px';
+      ring.style.top = Math.max(0, rect.top - 3) + 'px';
+      ring.style.width = Math.max(16, rect.width + 6) + 'px';
+      ring.style.height = Math.max(16, rect.height + 6) + 'px';
       ring.style.opacity = '1';
-
-      const cx = rect.left + Math.min(rect.width / 2, 120);
-      const cy = rect.top + rect.height / 2;
       cursor.style.opacity = '1';
-      cursor.style.transform = `translate(${Math.round(cx)}px, ${Math.round(cy)}px)`;
-
+      cursor.style.transform = `translate(${Math.round(rect.left + Math.min(rect.width / 2, 100))}px, ${Math.round(rect.top + rect.height / 2)}px)`;
       if (label) {
         toast.textContent = label;
         toast.style.opacity = '1';
@@ -219,7 +255,7 @@
       window.__browticVisualTimer = setTimeout(() => {
         ring.style.opacity = '0';
         toast.style.opacity = '0';
-      }, 1500);
+      }, 1200);
     } catch (_) {}
   }
 
@@ -246,33 +282,27 @@
   }
 
   function setNativeValue(el, value) {
-    const tag = el.tagName;
     if (el.isContentEditable) {
       el.focus();
       el.innerText = value;
-      try {
-        el.dispatchEvent(new InputEvent('input', { bubbles: true, data: value, inputType: 'insertText' }));
-      } catch (_) {
-        el.dispatchEvent(new Event('input', { bubbles: true }));
-      }
+      try { el.dispatchEvent(new InputEvent('input', { bubbles: true, data: value, inputType: 'insertText' })); }
+      catch (_) { el.dispatchEvent(new Event('input', { bubbles: true })); }
       el.dispatchEvent(new Event('change', { bubbles: true }));
       el.dispatchEvent(new Event('blur', { bubbles: true }));
       return;
     }
-    const proto = tag === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
     const desc = Object.getOwnPropertyDescriptor(proto, 'value');
     if (desc && desc.set) desc.set.call(el, value);
     else el.value = value;
-    try {
-      el.dispatchEvent(new InputEvent('input', { bubbles: true, data: value, inputType: 'insertText' }));
-    } catch (_) {
-      el.dispatchEvent(new Event('input', { bubbles: true }));
-    }
+    try { el.dispatchEvent(new InputEvent('input', { bubbles: true, data: value, inputType: 'insertText' })); }
+    catch (_) { el.dispatchEvent(new Event('input', { bubbles: true })); }
     el.dispatchEvent(new Event('change', { bubbles: true }));
     el.dispatchEvent(new Event('blur', { bubbles: true }));
   }
 
   function extractArticle() {
+    cleanAds();
     const blocker = detectBlocker('extract');
     if (blocker) return { blocker, text: '', title: document.title, url: location.href };
 
@@ -285,84 +315,54 @@
 
     let source = document.body;
     for (const c of mainCandidates) {
-      const len = clean(c.innerText).length;
-      if (len >= 220) {
+      if (clean(c.innerText).length >= 200) {
         source = c;
         break;
       }
     }
-
     const clone = source.cloneNode(true);
-    const removeSel = 'script, style, noscript, svg, canvas, iframe, nav, footer, aside, [hidden], [aria-hidden="true"], .ads, .advertisement, .cookie-banner, #__browtic_cursor, #__browtic_ring, #__browtic_toast, [class*="modal" i][style*="display: none"]';
-    clone.querySelectorAll(removeSel).forEach((n) => n.remove());
-
-    const headings = Array.from(clone.querySelectorAll('h1, h2, h3'))
-      .map((h) => clean(h.textContent))
-      .filter((t) => t.length > 2 && t.length < 180)
-      .slice(0, 20);
-
-    const text = clean(clone.innerText || clone.textContent).slice(0, 16000);
+    clone.querySelectorAll('script, style, noscript, svg, canvas, iframe, nav, footer, aside, [hidden], [aria-hidden="true"], .ads, .advertisement, .cookie-banner, #__browtic_cursor, #__browtic_ring, #__browtic_toast').forEach((n) => n.remove());
+    const headings = Array.from(clone.querySelectorAll('h1, h2, h3')).map((h) => clean(h.textContent)).filter((t) => t.length > 2 && t.length < 180).slice(0, 20);
     return {
       title: clean(document.title),
       url: location.href,
       headings,
-      text,
+      text: clean(clone.innerText || clone.textContent).slice(0, 16000),
       linksCount: document.querySelectorAll('a[href]').length
     };
   }
 
-  const DOWNLOAD_HINT_RE = /\.(mp4|mkv|avi|webm|zip|rar|7z|pdf|apk|exe|dmg|iso|mp3|flac|docx?|xlsx?|pptx?)(\?|$|#)|download|unduh|pixeldrain|mega\.nz|gofile|mediafire|drive\.google|krakenfiles|acefile|desudrive|zippyshare|mirror|batch|1080p|720p|480p|360p/i;
+  const DOWNLOAD_HINT_RE = /\.(mp4|mkv|avi|webm|zip|rar|7z|pdf|apk|exe|dmg|iso|mp3|flac|docx?|xlsx?|pptx?)(\?|$|#)|download|unduh|pixeldrain|mega\.nz|gofile|mediafire|drive\.google|krakenfiles|acefile|desudrive|mirror|batch|1080p|720p|480p|360p/i;
 
   function observeDom() {
+    cleanAds();
     const blocker = detectBlocker('observe');
-    // Remove previous ids
     deepQueryAll('[data-browtic-id]').forEach((el) => el.removeAttribute('data-browtic-id'));
 
     const interactiveSel = 'a[href], button, input:not([type="hidden"]), textarea, select, [role="button"], [role="link"], [role="tab"], [role="menuitem"], [role="option"], [role="radio"], [role="checkbox"], [contenteditable="true"], [onclick]';
     const raw = deepQueryAll(interactiveSel).filter((el) => {
-      if (!isVisible(el)) return false;
+      if (!isLayoutVisible(el)) return false;
       if (el.id && el.id.startsWith('__browtic_')) return false;
       const r = el.getBoundingClientRect();
-      if (r.width < 10 || r.height < 10) return false;
-      if (el.disabled) return false;
-      return true;
+      return r.width >= 10 && r.height >= 10 && !el.disabled;
     });
 
-    // Also include obvious clickable div/span cards with cursor:pointer and short labels
-    const extraClickable = [];
-    for (const el of document.querySelectorAll('div, span, li')) {
-      if (raw.includes(el) || !isVisible(el) || el.children.length > 3) continue;
-      const txt = clean(el.innerText);
-      if (!txt || txt.length > 72) continue;
-      const st = window.getComputedStyle(el);
-      if (st.cursor === 'pointer' && el.getBoundingClientRect().height < 90) {
-        if (!el.closest('a, button, [role="button"]')) {
-          extraClickable.push(el);
-        }
-      }
-      if (extraClickable.length >= 25) break;
-    }
-
-    const combined = raw.concat(extraClickable);
-    // Prioritize viewport-visible items first, then remaining document order
-    const inViewItems = combined.filter(isInViewport);
-    const outViewItems = combined.filter((el) => !isInViewport(el));
-    const ordered = inViewItems.concat(outViewItems).slice(0, 120);
+    const inView = raw.filter(isInViewport);
+    const outView = raw.filter((el) => !isInViewport(el));
+    const ordered = inView.concat(outView).slice(0, 75);
 
     const elements = [];
     const downloadLinks = [];
-
     ordered.forEach((el, idx) => {
       const id = idx + 1;
       el.setAttribute('data-browtic-id', String(id));
       const tag = el.tagName.toLowerCase();
       const type = (el.getAttribute('type') || '').toLowerCase();
       const role = (el.getAttribute('role') || '').toLowerCase();
-      const text = clean(el.innerText || el.value || el.getAttribute('title') || '').slice(0, 90);
-      const placeholder = clean(el.getAttribute('placeholder') || '').slice(0, 60);
-      const aria = clean(el.getAttribute('aria-label') || '').slice(0, 60);
-      let href = '';
-      if (tag === 'a' && el.href) href = el.href.slice(0, 220);
+      const text = clean(el.innerText || el.value || el.getAttribute('title') || '').slice(0, 80);
+      const placeholder = clean(el.getAttribute('placeholder') || '').slice(0, 50);
+      const aria = clean(el.getAttribute('aria-label') || '').slice(0, 50);
+      const href = tag === 'a' && el.href ? el.href.slice(0, 200) : '';
 
       const item = { id, tag };
       if (type) item.type = type;
@@ -371,9 +371,6 @@
       if (placeholder) item.placeholder = placeholder;
       if (aria && aria !== text) item.aria = aria;
       if (href) item.href = href;
-      if ((tag === 'input' || tag === 'textarea' || tag === 'select') && el.value && type !== 'password') {
-        item.value = clean(el.value).slice(0, 50);
-      }
       if (type === 'checkbox' || type === 'radio') item.checked = !!el.checked;
       item.inView = isInViewport(el);
       elements.push(item);
@@ -383,17 +380,17 @@
       }
     });
 
-    const pageText = clean(document.body ? document.body.innerText : '').slice(0, 2800);
     return {
       url: location.href,
       title: clean(document.title),
+      readyState: document.readyState,
       scrollY: Math.round(window.scrollY || 0),
       scrollHeight: Math.round(document.documentElement.scrollHeight || 0),
       viewportHeight: Math.round(window.innerHeight || 0),
       blocker,
-      text: pageText,
+      text: clean(document.body ? document.body.innerText : '').slice(0, 2200),
       elements,
-      downloadLinks: downloadLinks.slice(0, 25)
+      downloadLinks: downloadLinks.slice(0, 20)
     };
   }
 
@@ -402,87 +399,65 @@
     if (type === 'clear_visuals') return clearVisuals();
     if (type === 'scroll') {
       const dir = p.direction || 'down';
-      const amt = p.amount || Math.round((window.innerHeight || 600) * 0.78);
+      const amt = p.amount || Math.round((window.innerHeight || 600) * 0.8);
       if (dir === 'top') window.scrollTo({ top: 0, behavior: 'smooth' });
       else if (dir === 'bottom') window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'smooth' });
       else if (dir === 'up') window.scrollBy({ top: -amt, behavior: 'smooth' });
       else window.scrollBy({ top: amt, behavior: 'smooth' });
       return { ok: true, scrollY: Math.round(window.scrollY || 0) };
     }
-
     const el = deepQueryAll(`[data-browtic-id="${p.id}"]`)[0];
-    if (!el) return { ok: false, error: `Elemen ID ${p.id} tidak ditemukan di halaman.` };
-
-    try { el.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'center' }); } catch (_) {}
+    if (!el) return { ok: false, error: `Elemen ID ${p.id} tidak ditemukan.` };
+    try { el.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (_) {}
 
     if (type === 'click') {
-      const label = clean(el.innerText || el.getAttribute('aria-label') || el.value || 'elemen').slice(0, 40);
-      highlightElement(el, `Mengeklik: ${label}`);
+      const label = clean(el.innerText || el.getAttribute('aria-label') || el.value || 'elemen').slice(0, 38);
+      highlightElement(el, `Klik: ${label}`);
       if (el.tagName === 'A' && el.getAttribute('target') === '_blank' && p.sameTab !== false) {
         el.removeAttribute('target');
       }
-      const href = el.tagName === 'A' ? el.href : '';
       dispatchRealClick(el);
-      return { ok: true, clickedText: label, href };
+      return { ok: true, clickedText: label, href: el.tagName === 'A' ? el.href : '' };
     }
-
     if (type === 'type') {
       const txt = String(p.text ?? '');
-      highlightElement(el, `Mengetik: ${txt.slice(0, 32)}`);
+      highlightElement(el, `Ketik: ${txt.slice(0, 28)}`);
       setNativeValue(el, txt);
       if (p.submit) {
         const keyOpts = { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true };
         el.dispatchEvent(new KeyboardEvent('keydown', keyOpts));
-        el.dispatchEvent(new KeyboardEvent('keypress', keyOpts));
         el.dispatchEvent(new KeyboardEvent('keyup', keyOpts));
         const form = el.closest('form');
         if (form) {
-          if (typeof form.requestSubmit === 'function') {
-            try { form.requestSubmit(); } catch (_) { form.submit(); }
-          } else {
-            form.submit();
-          }
+          if (typeof form.requestSubmit === 'function') { try { form.requestSubmit(); } catch (_) { form.submit(); } }
+          else form.submit();
         }
       }
       return { ok: true, value: txt };
     }
-
     if (type === 'select') {
-      if (el.tagName !== 'SELECT') return { ok: false, error: 'Elemen bukan dropdown select.' };
-      highlightElement(el, `Memilih: ${p.value}`);
+      if (el.tagName !== 'SELECT') return { ok: false, error: 'Bukan dropdown select.' };
       const want = safeLower(p.value);
-      let idx = -1;
       const opts = Array.from(el.options);
-      opts.forEach((o, i) => {
-        if (idx === -1 && (safeLower(o.value) === want || safeLower(o.text) === want)) idx = i;
-      });
-      if (idx === -1) {
-        const num = Number(p.value);
-        if (Number.isInteger(num) && num >= 1 && num <= opts.length) idx = num - 1;
-      }
-      if (idx === -1) {
-        opts.forEach((o, i) => {
-          if (idx === -1 && safeLower(o.text).includes(want)) idx = i;
-        });
-      }
-      if (idx === -1) return { ok: false, error: `Opsi '${p.value}' tidak ditemukan.` };
+      let idx = opts.findIndex((o) => safeLower(o.value) === want || safeLower(o.text) === want);
+      if (idx === -1 && Number.isInteger(Number(p.value))) idx = Number(p.value) - 1;
+      if (idx === -1) idx = opts.findIndex((o) => safeLower(o.text).includes(want));
+      if (idx < 0 || idx >= opts.length) return { ok: false, error: `Opsi '${p.value}' tidak ditemukan.` };
       el.selectedIndex = idx;
       el.dispatchEvent(new Event('input', { bubbles: true }));
       el.dispatchEvent(new Event('change', { bubbles: true }));
       return { ok: true, selected: opts[idx].text };
     }
-
     return { ok: false, error: `Aksi '${type}' tidak dikenal.` };
   }
 
-  // ---------- UNIVERSAL QUIZ / FORM DETECTOR ----------
+  // ---------- UNIVERSAL 50+ QUESTION QUIZ / GOOGLE FORMS DETECTOR ----------
 
   function extractTextWithMedia(root) {
     if (!root) return { text: '', hasMedia: false };
     let hasMedia = false;
     const clone = root.cloneNode(true);
     clone.querySelectorAll('script, style, noscript, [hidden], .feedback, .accesshide, .sr-only').forEach((n) => n.remove());
-    // Replace KaTeX/MathJax annotations with plain LaTeX text
     clone.querySelectorAll('.katex, mjx-container, .MathJax, math').forEach((m) => {
       hasMedia = true;
       const ann = m.querySelector('annotation');
@@ -498,34 +473,34 @@
       span.textContent = alt ? ` [Gambar: ${alt}] ` : ' [Gambar] ';
       img.replaceWith(span);
     });
-    if (clone.querySelector('canvas, video, svg:not(.lucide)')) {
-      const svgs = clone.querySelectorAll('svg');
-      if (Array.from(svgs).some((s) => {
-        const w = parseFloat(s.getAttribute('width') || '0');
-        const h = parseFloat(s.getAttribute('height') || '0');
-        return w > 48 || h > 48;
-      }) || clone.querySelector('canvas, video')) {
-        hasMedia = true;
-      }
-    }
     return { text: clean(clone.textContent), hasMedia };
   }
 
   function getOptionLabel(input) {
+    // Google Forms / ARIA custom radio/checkbox often carry label in aria-label or sibling span
+    if (input.getAttribute('role') === 'radio' || input.getAttribute('role') === 'checkbox') {
+      const aria = clean(input.getAttribute('aria-label') || '');
+      if (aria) return aria;
+      const wrap = input.closest('label, .docssharedWizToggleLabeledContainer, .nWQGrd, div');
+      const txt = wrap ? clean(wrap.innerText) : '';
+      if (txt) return txt;
+    }
     if (input.labels && input.labels.length > 0) {
       const { text } = extractTextWithMedia(input.labels[0]);
       if (text) return text;
     }
     if (input.id) {
-      const lbl = document.querySelector(`label[for="${CSS.escape(input.id)}"]`);
-      if (lbl) {
-        const { text } = extractTextWithMedia(lbl);
-        if (text) return text;
-      }
+      try {
+        const lbl = document.querySelector(`label[for="${CSS.escape(input.id)}"]`);
+        if (lbl) {
+          const { text } = extractTextWithMedia(lbl);
+          if (text) return text;
+        }
+      } catch (_) {}
     }
     const aria = clean(input.getAttribute('aria-label') || '');
     if (aria) return aria;
-    const parent = input.closest('label, li, [role="radio"], [role="checkbox"], [class*="option" i], [class*="choice" i], div');
+    const parent = input.closest('label, li, td, .form-check, .radio, .checkbox, [class*="option" i], [class*="choice" i], div');
     if (parent) {
       const clone = parent.cloneNode(true);
       clone.querySelectorAll('input, script, style').forEach((n) => n.remove());
@@ -535,52 +510,52 @@
     return clean(input.value || '');
   }
 
+  function extractQuestionPrompt(block, optionEls) {
+    // Priority 1: Explicit heading / legend / Google Forms prompt element
+    const heading = block.querySelector('.M7eMe, [role="heading"], legend, .qtext, .question-text, .question-title, .soal-text, h1, h2, h3, h4');
+    if (heading) {
+      const info = extractTextWithMedia(heading);
+      if (info.text.length >= 2) return info;
+    }
+    // Priority 2: Clone block and strip controls/options
+    const clone = block.cloneNode(true);
+    const optTexts = new Set(optionEls.map((o) => clean(o.innerText || o.getAttribute('aria-label') || '')).filter(Boolean));
+    clone.querySelectorAll('script, style, input, textarea, select, button, [role="radiogroup"], [role="radio"], [role="checkbox"], [role="option"], [hidden], .feedback, .accesshide, .sr-only').forEach((n) => n.remove());
+    clone.querySelectorAll('label, li, span, div').forEach((el) => {
+      if (optTexts.has(clean(el.textContent))) el.remove();
+    });
+    return extractTextWithMedia(clone);
+  }
+
   function findSubmitButton() {
-    const btns = Array.from(document.querySelectorAll('button, input[type="submit"], [role="button"]')).filter(isVisible);
+    const btns = Array.from(document.querySelectorAll('button, input[type="submit"], [role="button"]')).filter(isLayoutVisible);
     return btns.find((b) => {
       const label = safeLower(b.innerText || b.value || b.getAttribute('aria-label') || '');
       return /\b(submit|kirim|selesai|finish|kumpulkan|turn in|simpan.*jawaban|finish attempt)\b/i.test(label) &&
-        !/next|berikutnya|selanjutnya|kembali|prev|batal|cancel/i.test(label);
+        !/next|berikutnya|selanjutnya|kembali|prev|batal|cancel|clear form|kosongkan/i.test(label);
     }) || null;
   }
 
   function findCustomOptionCards(block) {
-    const explicit = Array.from(block.querySelectorAll('[role="radio"], [role="checkbox"], [role="option"]')).filter(isVisible);
-    if (explicit.length >= 2 && explicit.length <= 10) return explicit;
+    const ariaOpts = Array.from(block.querySelectorAll('[role="radio"], [role="checkbox"], [role="option"]')).filter(isLayoutVisible);
+    if (ariaOpts.length >= 2 && ariaOpts.length <= 12) return ariaOpts;
 
     const classOpts = Array.from(block.querySelectorAll('button, li, [class*="option" i], [class*="choice" i], [class*="pilihan" i], [class*="answer-item" i], [tabindex="0"]'))
       .filter((el) => {
-        if (!isVisible(el)) return false;
-        const txt = clean(el.innerText);
+        if (!isLayoutVisible(el)) return false;
+        const txt = clean(el.innerText || el.getAttribute('aria-label') || '');
         if (!txt || txt.length > 260) return false;
-        if (/^(next|berikutnya|selanjutnya|prev|kembali|submit|kirim|selesai|reset|clear|bantuan|hint)$/i.test(txt)) return false;
-        const isClickable = el.tagName === 'BUTTON' || el.getAttribute('role') === 'button' || el.getAttribute('tabindex') === '0' || window.getComputedStyle(el).cursor === 'pointer';
-        return isClickable;
+        if (/^(next|berikutnya|selanjutnya|prev|kembali|submit|kirim|selesai|reset|clear|bantuan|hint|kosongkan formulir)$/i.test(txt)) return false;
+        return el.tagName === 'BUTTON' || el.getAttribute('role') === 'button' || el.getAttribute('tabindex') === '0' || window.getComputedStyle(el).cursor === 'pointer';
       });
-    // Keep only leaf-most option candidates (no option containing another option)
     const leaf = classOpts.filter((el) => !classOpts.some((other) => other !== el && el.contains(other)));
-    // Filter to siblings sharing a common parent container if > 1 parent
-    if (leaf.length >= 2 && leaf.length <= 8) return leaf;
-    return [];
-  }
-
-  function stripOptionTextsFromQuestion(block, optionEls) {
-    const clone = block.cloneNode(true);
-    const optTexts = new Set(optionEls.map((o) => clean(o.innerText)).filter(Boolean));
-    clone.querySelectorAll('script, style, input, textarea, select, button, [role="radio"], [role="checkbox"], [role="option"], [hidden], .feedback, .accesshide, .sr-only').forEach((n) => n.remove());
-    // Also remove exact matching custom option divs
-    clone.querySelectorAll('div, li, label, span').forEach((el) => {
-      if (optTexts.has(clean(el.textContent))) el.remove();
-    });
-    const res = extractTextWithMedia(clone);
-    return res;
+    return leaf.length >= 2 && leaf.length <= 10 ? leaf : [];
   }
 
   function scanQuestions() {
     const blocker = detectBlocker('scan');
     if (blocker) return { blocker, error: blocker.message, qs: [], links: [], hasNextButton: false };
 
-    // Clear old tags
     deepQueryAll('[data-browtic-q], [data-browtic-opt], [data-browtic-next]').forEach((el) => {
       el.removeAttribute('data-browtic-q');
       el.removeAttribute('data-browtic-opt');
@@ -588,37 +563,35 @@
     });
 
     const controlsSel = 'textarea, select, input:not([type]), input[type="text"], input[type="number"], input[type="email"], input[type="radio"], input[type="checkbox"], [contenteditable="true"]';
-    const semanticSel = '.que, .question, .question-card, .quiz-question, [data-question], [data-question-id], [data-qid], fieldset, [role="listitem"], [role="radiogroup"], .freebirdFormviewerComponentsQuestionBaseRoot, [class*="question" i], [class*="soal" i], [class*="quiz-item" i], [id*="question" i]';
+    // NOTE: Do NOT put [role="radiogroup"] directly here so we never drop its parent [role="listitem"] / .Qr7Oae holding the question heading!
+    const semanticSel = '.Qr7Oae, .freebirdFormviewerComponentsQuestionBaseRoot, .que, .question, .question-card, .quiz-question, [data-question], [data-question-id], [data-qid], fieldset, [role="listitem"], [class*="question-box" i], [class*="question-item" i], [class*="quiz-item" i], [class*="soal" i], [id*="question-" i], [id*="soal-" i]';
 
     const matchedBlocks = [];
     const pushIfNew = (el) => {
-      if (!el || !isVisible(el)) return;
+      if (!el || !isLayoutVisible(el)) return;
       if (el === document.body || el === document.documentElement) return;
       if (matchedBlocks.some((b) => b === el)) return;
       matchedBlocks.push(el);
     };
 
-    // Pass 1: Semantic containers containing either native inputs OR custom option cards
+    // Pass 1: Semantic containers (Google Forms, Moodle, Quiz plugins, custom cards)
     const semanticCandidates = deepQueryAll(semanticSel).filter((b) => {
-      if (!isVisible(b)) return false;
+      if (!isLayoutVisible(b)) return false;
       if (b.tagName === 'HEADER' || b.tagName === 'NAV' || b.tagName === 'FOOTER') return false;
       const hasCtrl = b.querySelector(controlsSel + ', [role="radio"], [role="checkbox"], [role="option"]');
       if (hasCtrl) return true;
       return findCustomOptionCards(b).length >= 2;
     });
 
-    // Keep innermost meaningful blocks (do not keep outer wrapper if it wraps multiple question blocks)
+    // Keep innermost semantic containers that still hold controls (avoids double-wrapping outer list vs single item)
     const leafSemantic = semanticCandidates.filter((b) => {
-      const innerCount = semanticCandidates.filter((other) => other !== b && b.contains(other)).length;
-      if (innerCount === 0) return true;
-      // Only discard wrapper if it actually wraps 2+ distinct child question blocks or an inner block with controls
-      return false;
+      return !semanticCandidates.some((other) => other !== b && b.contains(other));
     });
     leafSemantic.forEach(pushIfNew);
 
-    // Pass 2: Fallback clustering for native controls not yet inside any matched block
+    // Pass 2: Fallback clustering for native controls (handles plain forms, Bootstrap/Tailwind, CBT tables)
     const orphanControls = deepQueryAll(controlsSel).filter((c) => {
-      if (!isVisible(c)) return false;
+      if (!isLayoutVisible(c)) return false;
       if (c.closest('header, nav, footer, [role="search"], form[action*="search" i]')) return false;
       if (c.type === 'search' || /search|cari|filter/i.test(c.name || c.placeholder || '')) return false;
       return !matchedBlocks.some((b) => b.contains(c));
@@ -632,90 +605,114 @@
         group.forEach((x) => usedOrphans.add(x));
         let anc = c.parentElement;
         while (anc && anc !== document.body && !group.every((g) => anc.contains(g))) anc = anc.parentElement;
-        if (anc && anc.parentElement && anc.parentElement !== document.body && clean(anc.innerText).length < 180) {
-          // One level up might include the question heading
+        // Walk up 1–2 levels to capture the question text sibling if container only holds options
+        if (anc && anc.parentElement && anc.parentElement !== document.body) {
           const up = anc.parentElement;
-          const upRadios = new Set(Array.from(up.querySelectorAll('input[type="radio"]')).map((r) => r.name));
-          if (upRadios.size === 1) anc = up;
+          const upRadioNames = new Set(Array.from(up.querySelectorAll('input[type="radio"]')).map((r) => r.name));
+          if (upRadioNames.size === 1 && clean(up.innerText).length < 900) anc = up;
         }
+        pushIfNew(anc);
+      } else if (c.type === 'checkbox' && c.name) {
+        const group = orphanControls.filter((x) => x.type === 'checkbox' && x.name === c.name);
+        group.forEach((x) => usedOrphans.add(x));
+        let anc = c.parentElement;
+        while (anc && anc !== document.body && !group.every((g) => anc.contains(g))) anc = anc.parentElement;
         pushIfNew(anc);
       } else {
         usedOrphans.add(c);
         let anc = c.parentElement;
-        while (anc && anc !== document.body && clean(anc.innerText).length < 10) anc = anc.parentElement;
+        while (anc && anc !== document.body && clean(anc.innerText).length < 8) anc = anc.parentElement;
         if (anc && anc !== document.body) pushIfNew(anc);
       }
     }
 
-    // Pass 3: Custom div/button option card clustering when ZERO native controls were matched
+    // Pass 3: Custom clickable div/button cards if nothing found yet
     if (matchedBlocks.length === 0) {
       const containers = Array.from(document.querySelectorAll('section, article, form, div, main')).filter((el) => {
-        if (!isVisible(el)) return false;
+        if (!isLayoutVisible(el)) return false;
         const cards = findCustomOptionCards(el);
-        if (cards.length < 2 || cards.length > 6) return false;
         const txt = clean(el.innerText);
-        return txt.length > 15 && txt.length < 1600;
+        return cards.length >= 2 && cards.length <= 6 && txt.length > 15 && txt.length < 1800;
       });
-      // Keep smallest containers containing both prompt + options
-      const leafCards = containers.filter((b) => !containers.some((other) => other !== b && b.contains(other)));
-      leafCards.forEach(pushIfNew);
+      containers.filter((b) => !containers.some((other) => other !== b && b.contains(other))).forEach(pushIfNew);
     }
 
     const qs = [];
     matchedBlocks.forEach((block) => {
-      if (qs.length >= 60) return;
+      if (qs.length >= 120) return;
       const qId = qs.length + 1;
-      const fields = Array.from(block.querySelectorAll(controlsSel)).filter((f) => isVisible(f) && !f.disabled && !f.readOnly);
+      const nativeInputs = Array.from(block.querySelectorAll(controlsSel)).filter((f) => isLayoutVisible(f) && !f.disabled && !f.readOnly);
+      const ariaOptions = Array.from(block.querySelectorAll('[role="radio"], [role="checkbox"], [role="option"]')).filter(isLayoutVisible);
 
       let type = 'review';
       let options = [];
-      let question = '';
-      let hasMedia = false;
+      let optionEls = [];
+      let promptInfo = { text: '', hasMedia: false };
 
-      if (fields.length > 0 && fields.every((f) => f.type === 'radio' || f.type === 'checkbox')) {
-        type = fields.every((f) => f.type === 'radio') ? 'radio' : 'multi';
-        options = fields.map((f, oi) => {
+      const nativeRadios = nativeInputs.filter((f) => f.type === 'radio');
+      const nativeChecks = nativeInputs.filter((f) => f.type === 'checkbox');
+      const nativeSelect = nativeInputs.find((f) => f.tagName === 'SELECT' && !f.multiple);
+      const nativeText = nativeInputs.find((f) => f.tagName === 'TEXTAREA' || f.isContentEditable || ['text', 'number', 'email', ''].includes(f.type));
+
+      if (nativeRadios.length >= 2) {
+        // Handles mixed blocks (e.g. radio group + optional "Other" text input) gracefully!
+        type = 'radio';
+        optionEls = nativeRadios;
+        options = nativeRadios.map((f, oi) => {
           f.setAttribute('data-browtic-opt', `${qId}-${oi + 1}`);
           return getOptionLabel(f);
         });
-        const info = stripOptionTextsFromQuestion(block, fields.map((f) => f.closest('label') || f));
-        question = info.text;
-        hasMedia = info.hasMedia;
-      } else if (fields.length === 1) {
-        const f = fields[0];
-        f.setAttribute('data-browtic-opt', `${qId}-1`);
-        if (f.tagName === 'SELECT' && !f.multiple) {
-          type = 'select';
-          options = Array.from(f.options).map((o) => clean(o.text));
-        } else {
-          type = 'text';
-        }
-        const info = extractTextWithMedia(block);
-        question = info.text;
-        hasMedia = info.hasMedia;
-      } else if (fields.length === 0) {
+        promptInfo = extractQuestionPrompt(block, nativeRadios.map((f) => f.closest('label') || f));
+      } else if (ariaOptions.length >= 2) {
+        // Handles Google Forms & custom React/ARIA radio/checkbox cards!
+        const isMulti = ariaOptions.some((o) => o.getAttribute('role') === 'checkbox');
+        type = isMulti ? 'custom_multi' : 'custom_radio';
+        optionEls = ariaOptions;
+        options = ariaOptions.map((o, oi) => {
+          o.setAttribute('data-browtic-opt', `${qId}-${oi + 1}`);
+          return getOptionLabel(o) || `Pilihan ${oi + 1}`;
+        });
+        promptInfo = extractQuestionPrompt(block, ariaOptions);
+      } else if (nativeChecks.length >= 2) {
+        type = 'multi';
+        optionEls = nativeChecks;
+        options = nativeChecks.map((f, oi) => {
+          f.setAttribute('data-browtic-opt', `${qId}-${oi + 1}`);
+          return getOptionLabel(f);
+        });
+        promptInfo = extractQuestionPrompt(block, nativeChecks.map((f) => f.closest('label') || f));
+      } else if (nativeSelect) {
+        type = 'select';
+        optionEls = [nativeSelect];
+        nativeSelect.setAttribute('data-browtic-opt', `${qId}-1`);
+        options = Array.from(nativeSelect.options).map((o) => clean(o.text));
+        promptInfo = extractQuestionPrompt(block, [nativeSelect]);
+      } else if (nativeText) {
+        type = 'text';
+        optionEls = [nativeText];
+        nativeText.setAttribute('data-browtic-opt', `${qId}-1`);
+        promptInfo = extractQuestionPrompt(block, [nativeText]);
+      } else {
         const cards = findCustomOptionCards(block);
         if (cards.length >= 2) {
-          const isMulti = cards.some((c) => c.getAttribute('role') === 'checkbox');
-          type = isMulti ? 'custom_multi' : 'custom_radio';
+          type = 'custom_radio';
+          optionEls = cards;
           options = cards.map((c, oi) => {
             c.setAttribute('data-browtic-opt', `${qId}-${oi + 1}`);
             return clean(c.innerText || c.getAttribute('aria-label') || `Pilihan ${oi + 1}`);
           });
-          const info = stripOptionTextsFromQuestion(block, cards);
-          question = info.text;
-          hasMedia = info.hasMedia;
+          promptInfo = extractQuestionPrompt(block, cards);
         }
       }
 
-      if (!question || question.length < 3 || type === 'review') return;
+      if (!promptInfo.text || promptInfo.text.length < 2 || type === 'review') return;
       block.setAttribute('data-browtic-q', String(qId));
       qs.push({
         id: qId,
-        question: question.slice(0, 700),
+        question: promptInfo.text.slice(0, 650),
         type,
-        options: options.map((o) => o.slice(0, 200)),
-        hasMedia
+        options: options.map((o) => o.slice(0, 180)),
+        hasMedia: promptInfo.hasMedia
       });
     });
 
@@ -741,8 +738,7 @@
       }
     }
 
-    // Detect clickable Next button for SPA / POST pagination
-    const nextBtn = Array.from(document.querySelectorAll('button, a, input[type="button"], [role="button"]')).filter(isVisible).find((el) => {
+    const nextBtn = Array.from(document.querySelectorAll('button, a, input[type="button"], [role="button"]')).filter(isLayoutVisible).find((el) => {
       const txt = safeLower(el.innerText || el.value || el.getAttribute('aria-label') || '');
       return /\b(next|berikutnya|selanjutnya|soal berikut)\b/i.test(txt) && !/submit|kirim|selesai|finish/i.test(txt);
     });
@@ -762,13 +758,9 @@
     const answers = Array.isArray(payloadObj) ? payloadObj : (payloadObj.answers || []);
     const allowSubmit = !!(payloadObj && payloadObj.allowSubmit === true);
     let filled = 0;
-    const skipped = [];
 
     for (const a of answers) {
-      if (!a || a.skip) {
-        if (a) skipped.push(a.id);
-        continue;
-      }
+      if (!a || a.skip) continue;
       const qId = a.id;
       const block = document.querySelector(`[data-browtic-q="${qId}"]`);
       if (!block) continue;
@@ -782,12 +774,11 @@
       if (tag === 'SELECT') {
         const pick = Array.isArray(a.choices) ? a.choices[0] : null;
         if (Number.isInteger(pick) && pick >= 1 && pick <= first.options.length) {
-          const targetOpt = first.options[pick - 1];
-          if (!targetOpt.disabled && first.selectedIndex !== pick - 1) {
+          if (!first.options[pick - 1].disabled) {
             first.selectedIndex = pick - 1;
             first.dispatchEvent(new Event('input', { bubbles: true }));
             first.dispatchEvent(new Event('change', { bubbles: true }));
-            highlightElement(block, `Soal #${qId} terjawab`);
+            highlightElement(block, `Soal #${qId} dipilih`);
             filled++;
           }
         }
@@ -797,8 +788,9 @@
       if (tag === 'TEXTAREA' || (tag === 'INPUT' && !['radio', 'checkbox'].includes(first.type)) || first.isContentEditable) {
         const txt = String(a.text ?? '').trim();
         if (!txt) continue;
-        const currentVal = first.isContentEditable ? clean(first.innerText) : clean(first.value);
-        if (!currentVal) {
+        const cur = first.isContentEditable ? clean(first.innerText) : clean(first.value);
+        if (!cur) {
+          try { first.scrollIntoView({ behavior: 'auto', block: 'nearest' }); } catch (_) {}
           setNativeValue(first, txt);
           highlightElement(block, `Soal #${qId} diisi`);
           filled++;
@@ -806,7 +798,7 @@
         continue;
       }
 
-      // Radio / Checkbox / Custom option cards
+      // Radio / Checkbox / Google Forms ARIA / Custom Cards
       const picks = Array.isArray(a.choices) ? a.choices.filter((n) => Number.isInteger(n) && n >= 1 && n <= optEls.length) : [];
       if (!picks.length) continue;
 
@@ -816,7 +808,7 @@
         if (!target) continue;
         if (target.tagName === 'INPUT' && (target.type === 'radio' || target.type === 'checkbox')) {
           if (!target.checked) {
-            // Prefer clicking associated label so frameworks update styling & state
+            try { target.scrollIntoView({ behavior: 'auto', block: 'nearest' }); } catch (_) {}
             const clickTarget = (target.labels && target.labels[0]) || target;
             dispatchRealClick(clickTarget);
             if (!target.checked) {
@@ -827,9 +819,9 @@
             touched = true;
           }
         } else {
-          // Custom React/Vue/ARIA button or div option card
           const alreadySelected = target.getAttribute('aria-checked') === 'true' || target.getAttribute('aria-selected') === 'true';
           if (!alreadySelected) {
+            try { target.scrollIntoView({ behavior: 'auto', block: 'nearest' }); } catch (_) {}
             dispatchRealClick(target);
             touched = true;
           }
@@ -845,24 +837,25 @@
     if (allowSubmit) {
       const submitBtn = findSubmitButton();
       if (submitBtn) {
-        highlightElement(submitBtn, 'Mengirim jawaban...');
+        highlightElement(submitBtn, 'Mengirim jawaban…');
         dispatchRealClick(submitBtn);
         submitted = true;
       }
     }
 
-    return { filled, skipped, submitted, allowSubmit };
+    return { filled, submitted, allowSubmit };
   }
 
   function clickNextButton() {
     const btn = document.querySelector('[data-browtic-next="1"]');
-    if (!btn || !isVisible(btn)) return { ok: false };
-    highlightElement(btn, 'Halaman berikutnya');
+    if (!btn || !isLayoutVisible(btn)) return { ok: false };
+    highlightElement(btn, 'Berikutnya');
     dispatchRealClick(btn);
     return { ok: true };
   }
 
   switch (action) {
+    case 'clean_ads': return cleanAds();
     case 'extract': return extractArticle();
     case 'observe': return observeDom();
     case 'act': return performAct(payload || {});

@@ -16,8 +16,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Android
-import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Description
@@ -82,7 +82,7 @@ fun DownloadsScreen(
                 title = { Text("Download") },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.Rounded.ArrowBack, contentDescription = "Kembali")
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Kembali")
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background)
@@ -194,11 +194,20 @@ private fun DownloadRowCard(
                             append(" · ")
                             append(
                                 when (item.status) {
-                                    DownloadStatus.PENDING -> "Menunggu..."
-                                    DownloadStatus.RUNNING -> formatSize(item.bytesDownloaded) + (if (item.totalBytes > 0) " / ${formatSize(item.totalBytes)}" else "")
+                                    DownloadStatus.PENDING -> "Menghubungkan…"
+                                    DownloadStatus.RUNNING -> buildString {
+                                        append(formatSize(item.bytesDownloaded))
+                                        if (item.totalBytes > 0) {
+                                            append(" / ${formatSize(item.totalBytes)}")
+                                            append(" · ${(item.bytesDownloaded * 100 / item.totalBytes).coerceIn(0, 100)}%")
+                                        }
+                                        if (item.speedBytesPerSec > 0) {
+                                            append(" · ${id.browtic.mobile.data.DownloadStore.formatSpeed(item.speedBytesPerSec)}")
+                                        }
+                                    }
                                     DownloadStatus.PAUSED -> "Dijeda"
                                     DownloadStatus.COMPLETED -> if (item.totalBytes > 0) "Selesai · ${formatSize(item.totalBytes)}" else "Selesai"
-                                    DownloadStatus.FAILED -> "Gagal"
+                                    DownloadStatus.FAILED -> item.errorMessage.ifBlank { "Gagal" }
                                 }
                             )
                         },

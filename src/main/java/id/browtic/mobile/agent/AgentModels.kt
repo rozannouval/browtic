@@ -1,11 +1,26 @@
 package id.browtic.mobile.agent
 
+import java.util.UUID
+
 enum class AgentTaskKind(val label: String) {
     AUTOPILOT("Autopilot"),
     SUMMARIZE("Ringkas Halaman"),
     SOLVE_QUIZ("Kerjakan Soal"),
-    MULTI_RESEARCH("Riset Multitask")
+    MULTI_RESEARCH("Riset Multitask"),
+    CHAT("Chat AI")
 }
+
+enum class ChatRole { USER, ASSISTANT }
+
+data class AiChatMessage(
+    val id: String = UUID.randomUUID().toString(),
+    val role: ChatRole,
+    val text: String,
+    val kind: AgentTaskKind? = null,
+    val sourceUrls: List<String> = emptyList(),
+    val isWorking: Boolean = false,
+    val timestamp: Long = System.currentTimeMillis()
+)
 
 data class AgentStepLog(
     val step: Int,
@@ -43,7 +58,9 @@ data class PendingAutopilotApproval(
 
 data class AgentUiState(
     val sessions: Map<Int, TabAgentSessionState> = emptyMap(),
+    val chatMessages: List<AiChatMessage> = emptyList(),
     val reports: List<AgentReport> = emptyList(),
+    val detectedLanguageHint: String = "Indonesia",
     val activeSummarySheet: AgentReport? = null,
     val pendingApproval: PendingAutopilotApproval? = null
 ) {
