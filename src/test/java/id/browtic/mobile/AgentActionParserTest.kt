@@ -3,6 +3,7 @@ package id.browtic.mobile
 import id.browtic.mobile.agent.AgentActionParser
 import id.browtic.mobile.agent.AgentTaskKind
 import id.browtic.mobile.agent.ParsedAgentAction
+import id.browtic.mobile.data.LocalLlmEngine
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -64,6 +65,34 @@ class AgentActionParserTest {
         val ambiguous = AgentActionParser.classifyPrompt("buka", hasOpenPage = false)
         assertEquals(AgentTaskKind.AUTOPILOT, ambiguous.kind)
         assertFalse(ambiguous.isClear)
+
+        val chat = AgentActionParser.classifyPrompt("jelaskan perbedaan stack dan queue", hasOpenPage = false)
+        assertEquals(AgentTaskKind.CHAT, chat.kind)
+        assertTrue(chat.isClear)
+
+        val silentUrl = AgentActionParser.classifyPrompt("buka youtube.com", hasOpenPage = false)
+        assertEquals(AgentTaskKind.AUTOPILOT, silentUrl.kind)
+    }
+
+    @Test
+    fun parsesDuckDuckGoTargetsAndPicksBestMatch() {
+        val sampleHtml = """
+            <div>
+              <a class="result__a" href="https://duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com%2Fother">Random Guide</a>
+              <a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fotakudesu.cloud%2Fanime%2Fkimetsu-no-yaiba-episode-12%2F&amp;rut=abc">Kimetsu no Yaiba Episode 12 - Otakudesu</a>
+              <a class="result__a" href="https://duckduckgo.com/y.js?ad_domain=spam.test">Sponsored Ad</a>
+            </div>
+        """.trimIndent()
+        val parsed = AgentActionParser.extractDuckDuckGoTargets(sampleHtml)
+        assertEquals(2, parsed.size)
+        val best = AgentActionParser.pickBestSilentTarget("download anime kimetsu no yaiba di otakudesu episode 12", parsed)
+        assertEquals("https://otakudesu.cloud/anime/kimetsu-no-yaiba-episode-12/", best)
+    }
+
+    @Test
+    fun stripsThinkingTagsCleanly() {
+        assertEquals("Jawaban akhir.", LocalLlmEngine.stripThinkingTags("<think>panjang sekali</think>\nJawaban akhir."))
+        assertEquals("Mulai jawab", LocalLlmEngine.stripThinkingTags("Mulai jawab<think>belum selesai"))
     }
 
     @Test

@@ -1,36 +1,36 @@
-# Browtic 0.6.0
+# Browtic 0.7.0
 
 ![Browtic Icon](docs/assets/browtic-icon-v0.3.png)
 
-Browser **Agentic AI** Android modern berbasis **Native Kotlin + Jetpack Compose Material 3** (filosofi desain Google Chrome / Pixel GM3), **Kotlin Coroutines**, dan engine AI **Hybrid (Cloud + On-Device Offline LiteRT-LM)**.
+Browser **Agentic AI** Android berbasis **Native Kotlin + Jetpack Compose Material 3** (gaya Google Chrome / Pixel GM3), **Kotlin Coroutines**, dan engine AI **Hybrid (Cloud + On-Device Offline LiteRT-LM)**.
 
-## Pembaruan Utama v0.6.0
+## Pembaruan Utama v0.7.0
 
-### 🧠 Built-in On-Device Offline LLM (Google LiteRT-LM — Optimal untuk Pixel 7)
-- Jalankan AI **100% offline tanpa API key & tanpa limit harian** langsung dari **Setelan → Agentic AI → Model Offline (Lokal)**!
-- File model tidak dibundel di dalam APK (APK tetap ramping!), melainkan diunduh on-demand dari repositori resmi ungated `litert-community` di HuggingFace:
-  - **Gemma 3 1B IT (INT4 · 557 MB)** — Sangat cepat & dingin di Pixel 7 Tensor G2.
-  - **Qwen 3.5 2B (INT8 · 1,95 GB)** — Rekomendasi utama Pixel 7 (8 GB RAM).
-  - **DeepSeek R1 Qwen 1.5B (Q8 · 1,6 GB)** — Penalaran bertahap / *thinking*.
-  - **Gemma 4 E2B IT (1,92 GB)** — Generasi terbaru Gemma on-device.
-  - **Qwen 3.5 4B (Mixed INT4 · 2,29 GB)** — Penalaran lebih berat (hemat tab).
-- Mendukung **impor file `.litertlm` dari penyimpanan** serta **mode Hybrid Otomatis**: tetapkan model offline sebagai Utama atau Cadangan (otomatis *fallback* saat cloud terkena limit `HTTP 429`!).
+### ⚡ LLM Lokal Lebih Cepat & URL Model Ungated
+- Memperbaiki tautan model `Gemma 3 1B` yang sebelumnya mengembalikan `HTTP 401` dengan katalog **LiteRT-LM ungated (terverifikasi HTTP 200)**:
+  - **Qwen 3 0.6B (INT4 · 328 MB)** — Tercepat · Pixel 7
+  - **Qwen 3.5 0.8B (GPU Fast · 848 MB)** — Cepat & Ringan
+  - **Qwen 3 1.7B (INT4 · 932 MB)** — Rekomendasi Pixel 7
+  - **Qwen 3.5 2B (FP16 GPU · 1,90 GB)** — Seimbang · Akurat
+  - **DeepSeek R1 Qwen 1.5B (Q8 · 1,71 GB)** — Penalaran / Soal
+  - **Gemma 4 E2B IT (GPU · 2,22 GB)** — Google Next-Gen
+- Mempercepat respons LLM lokal secara signifikan melalui `ThinkingConfig` (mematikan token `<think>` tak terbatas secara default), `cacheDir` persisten untuk shader GPU, `ActivationDataType.FLOAT16`, fallback `Backend.CPU(threadCount = 4)` pada inti cepat Tensor G2, `maxOutputToken`, streaming token real-time di `AiChatScreen`, serta `withTimeout(45s)` + `cancelProcess()`.
+- Penanganan `HTTP 416` otomatis untuk file `.part` lama saat melanjutkan unduhan.
 
-### 🛡️ Zero Force-Close Stability
-- Memperbaiki crash `ForegroundServiceDidNotStartInTimeException` dengan kontrak `startForeground()` aman dan update notifikasi langsung saat service sudah aktif.
-- Memperbaiki crash WebView popup `onCreateWindow` dengan `AtomicBoolean` + *deferred* `post { destroy() }`.
-- Memperbaiki potensi race `Already resumed` di `ModelStore` dengan `AtomicBoolean`.
-- Menambahkan `CoroutineExceptionHandler`, `supervisorScope` per batch soal, serta pelepasan memori native LLM otomatis pada `onTrimMemory`.
+### 🤫 Mode AI Beranda Senyap (Tanpa Tab Pencarian & Tanpa Histori)
+- Pertanyaan umum dari Beranda langsung dijawab lewat **Chat AI** dengan streaming live tanpa membuka tab penelusuran.
+- Perintah navigasi/unduh (`autopilot`) mencari situs tujuan secara senyap melalui HTTP (`resolveTargetUrlSilently`) dan menandai `suppressHistory = true`, sehingga langsung membuka situs tujuan tanpa meninggalkan tab pencarian maupun histori.
 
-### 📋 Briefed Agentic Workflows (`AgentWorkflows.kt`)
-- Setiap fitur AI kini dibekali SOP terstruktur (Alur Unduh Media/Anime, Alur Portal/LMS/Login, Alur Navigasi Umum, Alur Soal Koding/STEM dengan *Trace-Before-Answer*, Ringkas Editorial, dan Riset Multi-Tab).
-- Mode **adaptive batching**: paralel 3× di Cloud (`Semaphore(3)`), berurutan hemat RAM di Offline (`Semaphore(1)`, 2 soal/batch).
+### 🔙 Perbaikan Gesture Back & Persistensi Tab
+- `BrowserController.goBack()` kini melewati entri redirect duplikat / `about:blank`, dan otomatis kembali ke tab induk (`parentTabId`) untuk tautan yang dibuka di tab baru sebelum kembali ke Beranda.
+- `restoreTabs` kini aktif secara default dan tab disimpan pada setiap perubahan penting serta di `onPause()` / `onStop()`.
+- `onRenderProcessGone()` mendaur ulang `WebView` yang crash tanpa menutup tab atau menghilangkan URL.
 
-### 🎨 Filosofi Desain Anak Google (Chrome / Pixel Material 3)
-- Palet GM3 autentik (`#131314` / `#1E1F20` / `#A8C7FA` dark & `#FFFFFF` / `#F0F4F9` / `#0B57D0` light + Material You Dynamic Color).
-- Beranda tenang ala Chrome dengan satu pill omnibox terintegrasi (Voice + AI) dan grid favicon bulat.
-- Tab Switcher minimalis ala Chrome Android.
-- Setelan bersih dengan **`MediumTopAppBar`**, **Connected Grouped Rows** (`24dp` luar / `4dp` dalam, celah `2dp`), ikon monokrom tanpa kotak warna-warni, dan blok kode monospace rapi di **Chat AI**.
+### 🎨 Redesign Dropdown `⋮`, URL Bar & Setelan Ringkas
+- **Menu Dropdown `⋮`**: Strip aksi cepat dalam pill tonal, tombol `Kerjakan soal` + `Ringkas` berdampingan, ikon monokrom bersih, dan badge status pill (`Autopilot`, `Chat AI`, `Pemblokir iklan`).
+- **URL Bar dalam Web**: Lebar penuh ala Chrome Android (tombol `+` redundan dihapus dari top bar saat membuka web), indikator loading/keamanan halus, dan tombol AI tonal di dalam pill.
+- **Omnibox (`AddressOverlay`)**: Desain bersih tanpa border pelangi, kartu halaman aktif dengan tombol cepat **Salin**, **Bagikan**, dan **Edit URL**, serta tombol sisip riwayat (`↖`).
+- **Setelan Ringkas**: Menghapus teks deskripsi/subjudul di semua halaman setelan — hanya ikon dan judul yang jelas dan cepat dipindai (pencarian tetap menemukan kata kunci tersembunyi).
 
 ## Pengujian & Build
 

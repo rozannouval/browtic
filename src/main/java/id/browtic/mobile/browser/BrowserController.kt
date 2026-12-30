@@ -227,7 +227,7 @@ class BrowserController(
     }
 
     // ---------- Tab Operations ----------
-    fun addTab(url: String = "", group: String = "", select: Boolean = true): BrowserTab {
+    fun addTab(url: String = "", group: String = "", select: Boolean = true, parentTabId: Int? = null): BrowserTab {
         if (rawTabs.size >= 32) {
             showToast("Maksimal 32 tab terbuka. Tutup beberapa tab terlebih dahulu.")
             return getActiveTab()!!
@@ -236,12 +236,13 @@ class BrowserController(
             getActiveTab()?.captureThumbnail()
             if (_state.value.findInPageActive) closeFindInPage()
         }
-        val tab = BrowserTab(id = nextTabId++, url = "", title = "Tab baru", group = group)
+        val tab = BrowserTab(id = nextTabId++, url = "", title = "Tab baru", group = group, parentTabId = parentTabId)
         rawTabs.add(tab)
         if (select) activeTabId = tab.id
         if (url.isNotBlank()) {
             loadUrlInTab(tab, normalizeInputToUrl(url))
         } else {
+            persistTabs()
             emitState()
         }
         return tab
@@ -257,6 +258,7 @@ class BrowserController(
         if (target.webView == null && target.url.isNotEmpty()) {
             loadUrlInTab(target, target.url)
         }
+        persistTabs()
         emitState()
     }
 
@@ -275,7 +277,12 @@ class BrowserController(
         emitState()
     }
 
-    fun closeTab(tabId: Int, allowUndo: Boolean = true, onAllClosedIncognito: (() -> Unit)? = null) {
+    fun closeTab(
+        tabId: Int,
+        allowUndo: Boolean = true,
+        returnToTabId: Int? = null,
+        onAllClosedIncognito: (() -> Unit)? = null
+    ) {
         val idx = rawTabs.indexOfFirst { it.id == tabId }
         if (idx < 0) return
         val tab = rawTabs[idx]
@@ -295,7 +302,8 @@ class BrowserController(
             }
             addTab("", select = true)
         } else if (activeTabId == tabId) {
-            val next = rawTabs[idx.coerceAtMost(rawTabs.lastIndex)]
+            val next = (returnToTabId?.let { pid -> rawTabs.firstOrNull { it.id == pid && it.alive } })
+                ?: rawTabs[idx.coerceAtMost(rawTabs.lastIndex)]
             activeTabId = next.id
             if (next.webView == null && next.url.isNotEmpty()) {
                 loadUrlInTab(next, next.url)
@@ -310,6 +318,7 @@ class BrowserController(
                 _state.update { if (it.closedTabUndo == undo) it.copy(closedTabUndo = null) else it }
             }
         }
+        persistTabs()
         emitState()
     }
 
@@ -358,6 +367,8 @@ class BrowserController(
         tab.canGoForward = false
         tab.favicon = null
         tab.thumbnail = null
+        tab.parentTabId = null
+        persistTabs()
         emitState()
     }
 
@@ -368,10 +379,35 @@ class BrowserController(
         }
         val tab = getActiveTab() ?: return false
         val wv = tab.webView
-        return if (wv != null && wv.canGoBack()) {
-            wv.goBack()
-            true
-        } else if (tab.url.isNotEmpty()) {
+        if (wv != null && wv.canGoBack()) {
+            val bf = wv.copyBackForwardList()
+            val curIdx = bf.currentIndex
+            val curClean = bf.getItemAtIndex(curIdx)?.url.orEmpty()
+                .removePrefix("https://").removePrefix("http://").trimEnd('/')
+            var steps = -1
+            while (curIdx + steps >= 0) {
+                val itemUrl = bf.getItemAtIndex(curIdx + steps)?.url.orEmpty()
+                val itemClean = itemUrl.removePrefix("https://").removePrefix("http://").trimEnd('/')
+                val isSkippable = itemUrl.isBlank() ||
+                    itemUrl.startsWith("about:blank") ||
+                    (itemClean.isNotEmpty() && itemClean == curClean)
+                if (!isSkippable) break
+                steps--
+            }
+            if (curIdx + steps >= 0 && wv.canGoBackOrForward(steps)) {
+                wv.goBackOrForward(steps)
+                tab.canGoBack = wv.canGoBack()
+                tab.canGoForward = wv.canGoForward()
+                emitState()
+                return true
+            }
+        }
+        val parentId = tab.parentTabId
+        if (parentId != null && rawTabs.any { it.id == parentId && it.alive }) {
+            closeTab(tab.id, allowUndo = false, returnToTabId = parentId)
+            return true
+        }
+        return if (tab.url.isNotEmpty()) {
             goHome(tab.id)
             true
         } else if (rawTabs.size > 1) {
@@ -480,7 +516,7 @@ class BrowserController(
     }
 
     fun persistTabs() {
-        if (isIncognito || !settings.restoreTabs || !settings.saveHistory) return
+        if (isIncognito || !settings.restoreTabs) return
         val snapshots = rawTabs.filter { it.url.length < 4096 }.map {
             SavedTabSnapshot(it.url, it.title, it.group, it.id == activeTabId)
         }
@@ -488,7 +524,7 @@ class BrowserController(
     }
 
     private fun restoreTabsIfEnabled(): Boolean {
-        if (isIncognito || !settings.restoreTabs || !settings.saveHistory) return false
+        if (isIncognito || !settings.restoreTabs) return false
         val saved = prefs.loadTabs(profile)
         if (saved.isEmpty()) return false
         var selectedId = -1
@@ -638,7 +674,10 @@ class BrowserController(
                 tab.canGoForward = view.canGoForward()
                 view.title?.takeIf { it.isNotBlank() }?.let { tab.title = it.take(120) }
 
-                if (!isIncognito && settings.saveHistory && !url.startsWith("https://demo.invalid/")) {
+                if (!isIncognito && settings.saveHistory && !tab.suppressHistory &&
+                    !url.startsWith("https://demo.invalid/") &&
+                    !url.contains("html.duckduckgo.com/html/", ignoreCase = true)
+                ) {
                     val entry = HistoryEntry(tab.title, url.take(4096), System.currentTimeMillis())
                     history.removeAll { it.url == entry.url }
                     history.add(0, entry)
@@ -649,6 +688,7 @@ class BrowserController(
                     prefs.saveVisitsJson(profile, visitTracker.toJson())
                     faviconCache.getOrFetch(url)
                 }
+                persistTabs()
 
                 // Brave-style cosmetic ad & sticky overlay cleaner right after load
                 if (settings.adBlockEnabled && !url.startsWith("https://demo.invalid/")) {
@@ -668,7 +708,24 @@ class BrowserController(
             }
 
             override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
-                if (tab.alive) closeTab(tab.id, allowUndo = false)
+                // Keep the tab & its URL alive — only recycle the crashed WebView!
+                val savedUrl = tab.url
+                (view.parent as? android.view.ViewGroup)?.removeView(view)
+                runCatching { view.destroy() }
+                if (tab.webView === view) tab.webView = null
+                tab.alive = true
+                tab.isLoading = false
+                if (savedUrl.isNotEmpty() && tab.id == activeTabId) {
+                    scope.launch {
+                        delay(200)
+                        if (tab.alive && tab.webView == null && tab.url == savedUrl) {
+                            loadUrlInTab(tab, savedUrl)
+                        }
+                    }
+                    showToast("Tab dipulihkan setelah halaman berhenti.")
+                }
+                persistTabs()
+                emitState()
                 return true
             }
         }
@@ -724,7 +781,7 @@ class BrowserController(
                             showToast("Popup iklan diblokir ($blockedAdsCount)")
                             emitState()
                         } else if (isSafeWebUrl(target)) {
-                            addTab(target, select = true)
+                            addTab(target, select = true, parentTabId = tab.id)
                         }
                         safeDestroy(v)
                         return true
@@ -738,7 +795,7 @@ class BrowserController(
                             showToast("Popup iklan diblokir ($blockedAdsCount)")
                             emitState()
                         } else if (isSafeWebUrl(target)) {
-                            addTab(target, select = true)
+                            addTab(target, select = true, parentTabId = tab.id)
                         }
                         safeDestroy(v)
                     }
@@ -803,6 +860,7 @@ class BrowserController(
         val wv = ensureWebView(tab)
         wv.loadUrl(url)
         faviconCache.getOrFetch(url)
+        persistTabs()
         emitState()
     }
 

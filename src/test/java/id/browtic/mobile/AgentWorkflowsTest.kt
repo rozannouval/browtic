@@ -32,10 +32,11 @@ class AgentWorkflowsTest {
 
     @Test
     fun catalogContainsVerifiedPixel7FriendlyModels() {
-        assertTrue(LocalModelCatalog.models.size >= 4)
-        assertNotNull(LocalModelCatalog.specById("gemma3-1b"))
+        assertTrue(LocalModelCatalog.models.size >= 5)
+        assertNotNull(LocalModelCatalog.specById("qwen3-0.6b"))
+        assertNotNull(LocalModelCatalog.specById("qwen3-1.7b"))
         assertNotNull(LocalModelCatalog.specById("qwen35-2b"))
-        assertTrue(LocalModelCatalog.isLocalModelId(LocalModelCatalog.virtualModelId("gemma3-1b")))
+        assertTrue(LocalModelCatalog.isLocalModelId(LocalModelCatalog.virtualModelId("qwen3-0.6b")))
         assertFalse(LocalModelCatalog.isLocalModelId("cloud-uuid-123"))
         assertTrue(LocalModelCatalog.models.all { it.downloadUrl.startsWith("https://huggingface.co/litert-community/") })
     }

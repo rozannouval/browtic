@@ -29,10 +29,10 @@ import androidx.compose.ui.unit.dp
 import id.browtic.mobile.ui.theme.expressiveItemShape
 
 /**
- * Clean Android 16/17 Google Pixel Material 3 Expressive Settings primitives:
- * - Zero colored squircle boxes behind icons (bare crisp 24dp monochrome icons)
- * - Connected segmented card groups (24dp outer / 6dp inner corners, 2dp gap)
- * - Icon-thumb Switches (Check / Close inside thumb)
+ * Clean Android 16/17 Google Pixel Material 3 Settings primitives:
+ * - Zero colored boxes behind icons (bare crisp 24dp monochrome icons)
+ * - Clean single-line icon + title rows for effortless scanning
+ * - Connected segmented card groups (24dp outer / 4dp inner corners, 2dp gap)
  */
 @Composable
 fun ExpressiveSectionTitle(text: String, modifier: Modifier = Modifier) {
@@ -90,6 +90,7 @@ fun ExpressiveSettingRow(
     shape: Shape,
     onClick: () -> Unit
 ) {
+    val hasSubtitle = !subtitle.isNullOrBlank()
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         shape = shape,
@@ -99,7 +100,7 @@ fun ExpressiveSettingRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .clickable(onClick = onClick)
-                .padding(horizontal = 18.dp, vertical = 16.dp),
+                .padding(horizontal = 18.dp, vertical = if (hasSubtitle) 14.dp else 15.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (leadingContent != null) {
@@ -110,7 +111,7 @@ fun ExpressiveSettingRow(
                     imageVector = icon,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(24.dp)
+                    modifier = Modifier.size(22.dp)
                 )
                 Spacer(Modifier.width(16.dp))
             }
@@ -122,7 +123,7 @@ fun ExpressiveSettingRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                if (!subtitle.isNullOrBlank()) {
+                if (hasSubtitle && subtitle != null) {
                     Text(
                         text = subtitle,
                         style = MaterialTheme.typography.bodyMedium,

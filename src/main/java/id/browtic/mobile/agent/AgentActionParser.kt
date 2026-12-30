@@ -137,20 +137,101 @@ object AgentActionParser {
             )
         }
 
-        val hasActionVerb = Regex("\\b(buka|cari|carikan|download|unduh|nonton|putar|klik|pilih|masuk|ambil|kunjungi|cek|lihat|tampilkan|temukan|open|search|find|go to|navigate)\\b")
+        val hasDomainOrUrl = Regex("(https?://\\S+|\\b[a-z0-9-]+\\.(com|id|org|net|io|tv|cloud|me|gg|ac\\.id|co\\.id)\\b|\\b(otakudesu|youtube|tiktok|tokopedia|shopee|github|wikipedia|lms|classroom|gdrive|scholar|arxiv)\\b)")
             .containsMatchIn(lower)
-        val isClearAutopilot = !sensitiveAction && hasActionVerb && trimmed.split(Regex("\\s+")).size >= 3
+        val hasBrowserVerb = Regex("\\b(buka|download|unduh|nonton|tonton|putar|klik|tap|login|masuk ke|kunjungi|di web|di situs|open|navigate|go to|click|visit)\\b")
+            .containsMatchIn(lower)
+        val hasSearchWithWebTarget = Regex("\\b(cari|carikan|search|find)\\b").containsMatchIn(lower) &&
+            Regex("\\b(anime|film|movie|video|lagu|mp3|mp4|apk|file|situs|web|link|episode|harga|produk|jadwal|tiket|berita|lirik)\\b")
+                .containsMatchIn(lower)
+
+        val hasWebAction = hasDomainOrUrl || hasBrowserVerb || hasSearchWithWebTarget
+        if (!hasWebAction && !sensitiveAction) {
+            return PromptClassification(
+                kind = AgentTaskKind.CHAT,
+                isClear = true,
+                explanation = "Menjawab langsung melalui Chat AI tanpa membuka tab penelusuran."
+            )
+        }
+
+        val isClearAutopilot = !sensitiveAction && hasWebAction && trimmed.split(Regex("\\s+")).size >= 3
 
         return PromptClassification(
             kind = AgentTaskKind.AUTOPILOT,
             isClear = isClearAutopilot,
             explanation = if (isClearAutopilot) {
-                "Mengendalikan browser secara langsung langkah demi langkah untuk menjalankan perintah Anda."
+                "Mengendalikan browser secara langsung untuk menjalankan perintah Anda."
             } else {
                 "Perintah terlihat singkat atau berisiko. Konfirmasi sebelum agen mulai mengendalikan layar."
             }
         )
     }
+
+    /** Pure-Kotlin parser for DuckDuckGo HTML search results (zero WebView / zero history!). */
+    fun extractDuckDuckGoTargets(html: String): List<Pair<String, String>> {
+        val anchorRegex = Regex("""<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>(.*?)</a>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+        val out = mutableListOf<Pair<String, String>>()
+        val seen = mutableSetOf<String>()
+        for (m in anchorRegex.findAll(html)) {
+            val rawHref = decodeHtmlEntities(m.groupValues[1].trim())
+            val title = decodeHtmlEntities(m.groupValues[2].replace(Regex("<[^>]+>"), " ").replace(Regex("\\s+"), " ").trim())
+            val resolved = unwrapDuckDuckGoUrl(rawHref)
+            if (resolved.startsWith("https://") &&
+                !resolved.contains("duckduckgo.com", ignoreCase = true) &&
+                !resolved.contains("ad_domain=", ignoreCase = true) &&
+                seen.add(resolved)
+            ) {
+                out.add(title to resolved)
+                if (out.size >= 6) break
+            }
+        }
+        return out
+    }
+
+    fun pickBestSilentTarget(goal: String, candidates: List<Pair<String, String>>): String? {
+        if (candidates.isEmpty()) return null
+        val stopWords = setOf("download", "unduh", "anime", "di", "web", "situs", "buka", "cari", "carikan", "ke", "yang", "dan", "the", "open", "find", "episode", "eps")
+        val tokens = goal.lowercase(Locale.ROOT)
+            .split(Regex("[^a-z0-9]+"))
+            .filter { it.length >= 2 && it !in stopWords }
+        if (tokens.isEmpty()) return candidates.first().second
+
+        return candidates.maxByOrNull { (title, url) ->
+            val lowerUrl = url.lowercase(Locale.ROOT)
+            val lowerTitle = title.lowercase(Locale.ROOT)
+            val host = lowerUrl.removePrefix("https://").substringBefore('/').removePrefix("www.")
+            var score = 0
+            for (tok in tokens) {
+                if (host.contains(tok)) score += 6
+                if (lowerUrl.contains(tok)) score += 2
+                if (lowerTitle.contains(tok)) score += 3
+            }
+            score
+        }?.second
+    }
+
+    private fun unwrapDuckDuckGoUrl(rawHref: String): String {
+        val normalized = when {
+            rawHref.startsWith("//") -> "https:$rawHref"
+            rawHref.startsWith("http://") -> "https://" + rawHref.removePrefix("http://")
+            else -> rawHref
+        }
+        val uddg = Regex("[?&]uddg=([^&]+)").find(normalized)?.groupValues?.getOrNull(1)
+        return if (uddg != null) {
+            runCatching { java.net.URLDecoder.decode(uddg, "UTF-8") }.getOrDefault(normalized)
+                .let { if (it.startsWith("http://")) "https://" + it.removePrefix("http://") else it }
+        } else {
+            normalized
+        }
+    }
+
+    private fun decodeHtmlEntities(s: String): String = s
+        .replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&#x27;", "'")
 
     fun shouldExecuteImmediately(modeName: String, isClear: Boolean): Boolean = when (modeName.uppercase(Locale.ROOT)) {
         "TURBO" -> true

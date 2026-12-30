@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -78,27 +77,20 @@ fun OfflineModelsScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                Icon(Icons.Rounded.Memory, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(24.dp))
+                Icon(Icons.Rounded.Memory, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("Engine LiteRT-LM Offline", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
+                    Text("LiteRT-LM Offline", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
                     Text(
-                        "Tanpa API key & tanpa limit harian. Untuk Pixel 7 (8 GB RAM), paling ideal memilih Gemma 3 1B atau Qwen 3.5 2B.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        if (uiState.loadedModelId != null) "${uiState.loadedModelId} · ${uiState.activeBackend}"
+                        else "Rekomendasi Pixel 7: Qwen 3 0.6B / 1.7B",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary
                     )
-                    if (uiState.loadedModelId != null) {
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            "Aktif di memori: ${uiState.loadedModelId} (${uiState.activeBackend})",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
                 }
             }
         }
 
-        ExpressiveSectionTitle("Model Resmi (Ungated · LiteRT-LM)")
+        ExpressiveSectionTitle("Model Resmi")
         ExpressiveGroupedColumn(itemCount = catalog.size) { idx, shape ->
             val spec = catalog[idx]
             val downloaded = spec.id in uiState.downloadedIds
@@ -123,8 +115,6 @@ fun OfflineModelsScreen(
                             Icon(Icons.Rounded.CheckCircle, "Terpasang", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
                         }
                     }
-                    Spacer(Modifier.height(4.dp))
-                    Text(spec.description, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
                     if (activeDl != null) {
                         Spacer(Modifier.height(10.dp))
@@ -170,7 +160,7 @@ fun OfflineModelsScreen(
                                 AssistChip(
                                     onClick = { onStartDownload(spec) },
                                     enabled = uiState.activeDownload == null,
-                                    label = { Text("Unduh (${spec.sizeLabel})") },
+                                    label = { Text("Unduh") },
                                     leadingIcon = { Icon(Icons.Rounded.Download, null, Modifier.size(16.dp)) }
                                 )
                             }
@@ -185,7 +175,6 @@ fun OfflineModelsScreen(
             if (idx == 0) {
                 ExpressiveSettingRow(
                     title = "Impor file .litertlm",
-                    subtitle = "Pilih file model yang sudah diunduh ke penyimpanan HP",
                     icon = Icons.Rounded.FolderOpen,
                     shape = shape,
                     onClick = { picker.launch(arrayOf("*/*")) }
@@ -193,7 +182,6 @@ fun OfflineModelsScreen(
             } else {
                 ExpressiveSettingRow(
                     title = "Model Lokal Impor",
-                    subtitle = "Ketuk untuk dipakai di semua tugas AI",
                     icon = Icons.Rounded.CheckCircle,
                     trailingContent = {
                         IconButton(onClick = { onDeleteModel(LocalModelCatalog.CUSTOM_IMPORT_ID) }) {

@@ -1,13 +1,18 @@
 package id.browtic.mobile.data
 
+import android.app.ActivityManager
 import android.content.Context
 import android.net.Uri
 import android.util.Log
+import com.google.ai.edge.litertlm.ActivationDataType
 import com.google.ai.edge.litertlm.Backend
+import com.google.ai.edge.litertlm.Content
 import com.google.ai.edge.litertlm.Contents
 import com.google.ai.edge.litertlm.ConversationConfig
 import com.google.ai.edge.litertlm.Engine
 import com.google.ai.edge.litertlm.EngineConfig
+import com.google.ai.edge.litertlm.SamplerConfig
+import com.google.ai.edge.litertlm.ThinkingConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -22,6 +27,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -60,53 +66,63 @@ object LocalModelCatalog {
 
     val models: List<LocalModelSpec> = listOf(
         LocalModelSpec(
-            id = "gemma3-1b",
-            name = "Gemma 3 1B IT",
-            sizeLabel = "557 MB",
-            badge = "Sangat cepat · Pixel 7",
-            description = "Paling ringan dan dingin di Tensor G2. Cocok untuk autopilot klik, ringkasan cepat, dan chat offline.",
-            downloadUrl = "https://huggingface.co/litert-community/Gemma3-1B-IT/resolve/main/gemma3-1b-it-int4.litertlm",
-            fileName = "gemma3-1b.litertlm",
+            id = "qwen3-0.6b",
+            name = "Qwen 3 0.6B (INT4)",
+            sizeLabel = "328 MB",
+            badge = "Tercepat · Pixel 7",
+            description = "Paling cepat dan hemat RAM di Tensor G2.",
+            downloadUrl = "https://huggingface.co/litert-community/Qwen3-0.6B/resolve/main/Qwen3-0.6B_dynamic_wi4b32_afp32.litertlm",
+            fileName = "qwen3-0.6b.litertlm",
+            recommendedFor8Gb = true
+        ),
+        LocalModelSpec(
+            id = "qwen35-0.8b",
+            name = "Qwen 3.5 0.8B (GPU Fast)",
+            sizeLabel = "848 MB",
+            badge = "Cepat & Ringan",
+            description = "Prefill cepat pada GPU Android dengan kualitas seimbang.",
+            downloadUrl = "https://huggingface.co/litert-community/Qwen3.5-0.8B/resolve/main/Qwen3.5-0.8B_int8_fast_prefill_gpu_composite_v0200.litertlm",
+            fileName = "qwen35-0.8b.litertlm",
+            recommendedFor8Gb = true
+        ),
+        LocalModelSpec(
+            id = "qwen3-1.7b",
+            name = "Qwen 3 1.7B (INT4)",
+            sizeLabel = "932 MB",
+            badge = "Rekomendasi Pixel 7",
+            description = "Cepat di GPU/CPU dengan pemahaman Bahasa Indonesia yang baik.",
+            downloadUrl = "https://huggingface.co/litert-community/Qwen3-1.7B/resolve/main/Qwen3-1.7B_dynamic_wi4b32_afp32.litertlm",
+            fileName = "qwen3-1.7b.litertlm",
             recommendedFor8Gb = true
         ),
         LocalModelSpec(
             id = "qwen35-2b",
-            name = "Qwen 3.5 2B",
-            sizeLabel = "1,95 GB",
-            badge = "Rekomendasi Pixel 7",
-            description = "Seimbang terbaik untuk Bahasa Indonesia, format JSON agen, dan soal umum/koding ringan offline.",
-            downloadUrl = "https://huggingface.co/litert-community/Qwen3.5-2B/resolve/main/Qwen3.5-2B_int8_gpu_composite_v0200.litertlm",
+            name = "Qwen 3.5 2B (FP16 GPU)",
+            sizeLabel = "1,90 GB",
+            badge = "Seimbang · Akurat",
+            description = "Pilihan terbaik untuk format JSON agen dan soal umum.",
+            downloadUrl = "https://huggingface.co/litert-community/Qwen3.5-2B/resolve/main/Qwen3.5-2B_int8_fp16_gpu_composite_v0200.litertlm",
             fileName = "qwen35-2b.litertlm",
             recommendedFor8Gb = true
         ),
         LocalModelSpec(
             id = "deepseek-r1-1.5b",
             name = "DeepSeek R1 Qwen 1.5B",
-            sizeLabel = "1,6 GB",
-            badge = "Penalaran / Thinking",
-            description = "Model reasoning kompak yang berpikir bertahap sebelum menjawab soal logika & matematika.",
+            sizeLabel = "1,71 GB",
+            badge = "Penalaran / Soal",
+            description = "Cocok untuk logika, matematika, dan soal koding.",
             downloadUrl = "https://huggingface.co/litert-community/DeepSeek-R1-Distill-Qwen-1.5B/resolve/main/DeepSeek-R1-Distill-Qwen-1.5B_multi-prefill-seq_q8_ekv4096.litertlm",
             fileName = "deepseek-r1-1.5b.litertlm",
             recommendedFor8Gb = true
         ),
         LocalModelSpec(
             id = "gemma4-e2b",
-            name = "Gemma 4 E2B IT",
-            sizeLabel = "1,92 GB",
+            name = "Gemma 4 E2B IT (GPU)",
+            sizeLabel = "2,22 GB",
             badge = "Google Next-Gen",
-            description = "Generasi terbaru Gemma on-device untuk perangkat Android modern dengan efisiensi daya tinggi.",
-            downloadUrl = "https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/main/gemma-4-E2B-it-web.litertlm",
+            description = "Model on-device generasi terbaru dari Google.",
+            downloadUrl = "https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/main/gemma-4-E2B-it-gpu.litertlm",
             fileName = "gemma4-e2b.litertlm",
-            recommendedFor8Gb = true
-        ),
-        LocalModelSpec(
-            id = "qwen35-4b",
-            name = "Qwen 3.5 4B (INT4)",
-            sizeLabel = "2,29 GB",
-            badge = "RAM ketat di 8 GB",
-            description = "Penalaran & koding lebih tajam. Tutup tab tidak terpakai saat dipakai di Pixel 7 (8 GB RAM).",
-            downloadUrl = "https://huggingface.co/litert-community/Qwen3.5-4B/resolve/main/Qwen3.5-4B_mixed_int4_fp16_gpu_composite_v0200.litertlm",
-            fileName = "qwen35-4b.litertlm",
             recommendedFor8Gb = false
         )
     )
@@ -126,6 +142,7 @@ object LocalModelCatalog {
  */
 class LocalLlmEngine(private val context: Context) {
     private val modelsDir = File(context.filesDir, "offline_models").apply { mkdirs() }
+    private val cacheDir = File(context.cacheDir, "litertlm_cache").apply { mkdirs() }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val inferMutex = Mutex()
     private val inferDispatcher = Dispatchers.IO.limitedParallelism(1)
@@ -149,7 +166,10 @@ class LocalLlmEngine(private val context: Context) {
 
     fun downloadedModelConfigs(): List<ModelConfig> = scanDownloadedIds().mapNotNull { id ->
         val spec = LocalModelCatalog.specById(id)
-        val label = spec?.name ?: "Model Lokal Impor"
+        val label = spec?.name ?: when (id) {
+            LocalModelCatalog.CUSTOM_IMPORT_ID -> "Model Lokal Impor"
+            else -> id.replace('-', ' ').replace('_', ' ').replaceFirstChar { it.uppercase() }
+        }
         val size = spec?.sizeLabel ?: formatSize(modelFile(id).length())
         ModelConfig(
             id = LocalModelCatalog.virtualModelId(id),
@@ -179,6 +199,7 @@ class LocalLlmEngine(private val context: Context) {
 
                 var currentUrl = spec.downloadUrl
                 var existingBytes = if (tmp.exists()) tmp.length() else 0L
+                var retried416 = false
                 var redirects = 0
                 while (redirects < 8) {
                     val u = URL(currentUrl)
@@ -186,7 +207,7 @@ class LocalLlmEngine(private val context: Context) {
                         instanceFollowRedirects = false
                         connectTimeout = 20_000
                         readTimeout = 45_000
-                        setRequestProperty("User-Agent", "Browtic/0.6.0")
+                        setRequestProperty("User-Agent", "Browtic/0.7.0")
                         if (existingBytes > 0L) setRequestProperty("Range", "bytes=$existingBytes-")
                     }
                     val code = conn.responseCode
@@ -203,6 +224,19 @@ class LocalLlmEngine(private val context: Context) {
                         break
                     }
                     if (code == 206) break
+                    if (code == 416 && !retried416) {
+                        retried416 = true
+                        tmp.delete()
+                        existingBytes = 0L
+                        currentUrl = spec.downloadUrl
+                        conn.disconnect()
+                        conn = null
+                        continue
+                    }
+                    if (code == 401 || code == 403 || code == 404) {
+                        tmp.delete()
+                        throw IOException("Tautan model tidak tersedia (HTTP $code). Silakan perbarui aplikasi.")
+                    }
                     throw IOException("Gagal mengunduh model (HTTP $code)")
                 }
 
@@ -298,34 +332,68 @@ class LocalLlmEngine(private val context: Context) {
     suspend fun generate(
         modelId: String,
         systemPrompt: String,
-        userPrompt: String
+        userPrompt: String,
+        temperature: Double = 0.2,
+        maxOutputTokens: Int = 384,
+        allowThinking: Boolean = false,
+        onPartialText: ((String) -> Unit)? = null
     ): String = withContext(inferDispatcher) {
         inferMutex.withLock {
             val cleanId = modelId.removePrefix(LocalModelCatalog.LOCAL_ID_PREFIX)
             val file = modelFile(cleanId)
             if (!file.exists() || file.length() < 1_000_000L) {
-                throw IOException("Model offline belum diunduh. Buka Setelan → Agentic AI → Model Offline.")
+                throw IOException("Model offline belum diunduh. Buka Setelan → Agentic AI → Model offline.")
             }
 
             val activeEngine = ensureEngineLoaded(cleanId, file)
             val convConfig = ConversationConfig(
-                systemInstruction = Contents.of(systemPrompt.take(1800))
+                systemInstruction = Contents.of(systemPrompt.take(1200)),
+                samplerConfig = SamplerConfig(
+                    topK = 24,
+                    topP = 0.9,
+                    temperature = temperature.coerceIn(0.05, 0.8),
+                    seed = 0
+                ),
+                maxOutputToken = maxOutputTokens.coerceIn(96, 640),
+                thinkingConfig = if (allowThinking) {
+                    ThinkingConfig(enableThinking = true, thinkingTokenBudget = 160)
+                } else {
+                    ThinkingConfig(enableThinking = false, thinkingTokenBudget = 0)
+                }
             )
             val conversation = activeEngine.createConversation(convConfig)
             try {
                 val sb = StringBuilder()
-                conversation.sendMessageStream(userPrompt.take(4500)).collect { chunk ->
-                    val textParts = chunk.contents.contents
-                        .filterIsInstance<com.google.ai.edge.litertlm.Content.Text>()
-                    if (textParts.isNotEmpty()) {
-                        textParts.forEach { sb.append(it.text) }
-                    } else {
-                        sb.append(chunk.toString())
+                var lastEmit = 0L
+                withTimeout(45_000L) {
+                    conversation.sendMessageStream(userPrompt.take(4000)).collect { chunk ->
+                        val textParts = chunk.contents.contents
+                            .filterIsInstance<Content.Text>()
+                        if (textParts.isNotEmpty()) {
+                            textParts.forEach { sb.append(it.text) }
+                            val now = System.currentTimeMillis()
+                            if (onPartialText != null && now - lastEmit >= 90L) {
+                                val cleaned = stripThinkingTags(sb.toString())
+                                if (cleaned.isNotEmpty()) {
+                                    lastEmit = now
+                                    onPartialText(cleaned)
+                                }
+                            }
+                        }
                     }
                 }
-                val result = sb.toString().trim()
+                val result = stripThinkingTags(sb.toString())
                 if (result.isEmpty()) throw IOException("Model offline mengembalikan jawaban kosong.")
                 result
+            } catch (e: CancellationException) {
+                runCatching { conversation.cancelProcess() }
+                throw e
+            } catch (t: Throwable) {
+                runCatching { conversation.cancelProcess() }
+                if (t is OutOfMemoryError || t is UnsatisfiedLinkError) {
+                    releaseInternal()
+                }
+                throw IOException("Model lokal gagal memproses (${t.message?.take(60) ?: "memori penuh"}). Coba model lebih ringan.")
             } finally {
                 runCatching { conversation.close() }
             }
@@ -336,10 +404,42 @@ class LocalLlmEngine(private val context: Context) {
         if (engine != null && loadedModelId == cleanId) return engine!!
         releaseInternal()
 
-        // Try GPU backend first (Tensor G2 Mali-G710 friendly), fallback safely to CPU!
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        if (am != null) {
+            val info = ActivityManager.MemoryInfo()
+            am.getMemoryInfo(info)
+            if (info.availMem < 650L * 1024L * 1024L) {
+                releaseInternal()
+                System.gc()
+            }
+        }
+
         val attempts = listOf(
-            "GPU" to { EngineConfig(modelPath = file.absolutePath, backend = Backend.GPU(), maxNumTokens = 2048) },
-            "CPU" to { EngineConfig(modelPath = file.absolutePath, backend = Backend.CPU(), maxNumTokens = 2048) }
+            "GPU (FP16)" to {
+                EngineConfig(
+                    modelPath = file.absolutePath,
+                    backend = Backend.GPU(),
+                    maxNumTokens = 1536,
+                    cacheDir = cacheDir.absolutePath,
+                    activationDataType = ActivationDataType.FLOAT16
+                )
+            },
+            "GPU" to {
+                EngineConfig(
+                    modelPath = file.absolutePath,
+                    backend = Backend.GPU(),
+                    maxNumTokens = 1536,
+                    cacheDir = cacheDir.absolutePath
+                )
+            },
+            "CPU (4T)" to {
+                EngineConfig(
+                    modelPath = file.absolutePath,
+                    backend = Backend.CPU(threadCount = 4),
+                    maxNumTokens = 1536,
+                    cacheDir = cacheDir.absolutePath
+                )
+            }
         )
         var lastErr: Throwable? = null
         for ((label, makeConfig) in attempts) {
@@ -354,7 +454,7 @@ class LocalLlmEngine(private val context: Context) {
                 lastErr = t
             }
         }
-        throw IOException("Gagal memuat model offline (${lastErr?.message ?: "memori tidak cukup"}). Coba model lebih kecil (Gemma 3 1B).")
+        throw IOException("Gagal memuat model offline (${lastErr?.message?.take(60) ?: "memori tidak cukup"}). Coba model Qwen 3 0.6B.")
     }
 
     fun release() {
@@ -380,6 +480,13 @@ class LocalLlmEngine(private val context: Context) {
             ?: emptySet()
 
     companion object {
+        fun stripThinkingTags(raw: String): String {
+            val noComplete = raw.replace(Regex("(?is)<think>.*?</think>"), "")
+            val openIdx = noComplete.indexOf("<think>", ignoreCase = true)
+            val cleaned = if (openIdx >= 0) noComplete.substring(0, openIdx) else noComplete
+            return cleaned.trim()
+        }
+
         fun formatSize(bytes: Long): String {
             if (bytes <= 0L) return "0 MB"
             val gb = bytes / (1024.0 * 1024.0 * 1024.0)

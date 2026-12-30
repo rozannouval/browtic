@@ -45,6 +45,8 @@ class BrowserTab(
     var thumbnail: Bitmap? = null,
     var webView: WebView? = null,
     var alive: Boolean = true,
+    var parentTabId: Int? = null,
+    var suppressHistory: Boolean = false,
     var agentBadge: TabAgentBadge = TabAgentBadge()
 ) {
     val isHome: Boolean get() = url.isEmpty()

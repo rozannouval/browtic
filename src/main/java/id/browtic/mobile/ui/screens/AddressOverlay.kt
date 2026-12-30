@@ -2,7 +2,6 @@ package id.browtic.mobile.ui.screens
 
 import android.graphics.Bitmap
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,12 +22,16 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.NorthWest
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -45,7 +48,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
@@ -57,11 +59,17 @@ import id.browtic.mobile.data.AutopilotMode
 import id.browtic.mobile.data.HistoryEntry
 import id.browtic.mobile.data.VisitTracker
 import id.browtic.mobile.ui.components.SiteFaviconTile
-import id.browtic.mobile.ui.theme.GeminiSweepColors
 
+/**
+ * Pure Google Chrome / Pixel Material 3 Omnibox Overlay:
+ * - Clean 52dp tonal search pill (zero rainbow border)
+ * - Current page card with quick Copy / Share / Edit actions
+ * - Insert-query arrow on history suggestions
+ */
 @Composable
 fun AddressOverlay(
     initialUrl: String,
+    initialTitle: String,
     initialAiMode: Boolean,
     hasOpenPage: Boolean,
     autopilotMode: AutopilotMode,
@@ -69,6 +77,8 @@ fun AddressOverlay(
     favicons: Map<String, Bitmap>,
     isIncognito: Boolean,
     onCycleAutopilot: () -> Unit,
+    onCopyUrl: (String) -> Unit,
+    onShareUrl: (String) -> Unit,
     onDismiss: () -> Unit,
     onNavigate: (String) -> Unit,
     onPromptAi: (String) -> Unit
@@ -105,7 +115,7 @@ fun AddressOverlay(
 
     val filteredHistory = remember(textValue.text, history) {
         val q = textValue.text.trim().lowercase()
-        if (q.isEmpty()) history.take(10)
+        if (q.isEmpty() || q == initialUrl.lowercase()) history.take(10)
         else history.filter {
             it.title.lowercase().contains(q) || it.url.lowercase().contains(q)
         }.take(10)
@@ -122,8 +132,8 @@ fun AddressOverlay(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            IconButton(onClick = onDismiss) {
-                Icon(Icons.Rounded.ArrowBack, contentDescription = "Tutup")
+            IconButton(onClick = onDismiss, modifier = Modifier.size(40.dp)) {
+                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Tutup")
             }
 
             Surface(
@@ -131,29 +141,25 @@ fun AddressOverlay(
                 shape = RoundedCornerShape(999.dp),
                 modifier = Modifier
                     .weight(1f)
-                    .height(50.dp)
-                    .then(
-                        if (aiMode) Modifier.border(1.8.dp, Brush.linearGradient(GeminiSweepColors), RoundedCornerShape(999.dp))
-                        else Modifier
-                    )
+                    .height(52.dp)
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(start = 12.dp, end = 6.dp),
+                        .padding(start = 14.dp, end = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
                         imageVector = if (aiMode) Icons.Rounded.AutoAwesome else Icons.Rounded.Search,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(19.dp)
+                        tint = if (aiMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
                     )
-                    Spacer(Modifier.width(8.dp))
+                    Spacer(Modifier.width(10.dp))
                     Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
                         if (textValue.text.isEmpty()) {
                             Text(
-                                text = if (aiMode) "Ketik perintah agentic AI..." else "Cari atau ketik URL HTTPS",
+                                text = if (aiMode) "Ketik perintah atau pertanyaan AI…" else "Telusuri atau ketik URL",
                                 style = MaterialTheme.typography.bodyLarge,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
@@ -174,22 +180,25 @@ fun AddressOverlay(
                         )
                     }
                     if (textValue.text.isNotEmpty()) {
-                        IconButton(onClick = { textValue = TextFieldValue("") }, modifier = Modifier.size(32.dp)) {
+                        IconButton(onClick = { textValue = TextFieldValue("") }, modifier = Modifier.size(34.dp)) {
                             Icon(Icons.Rounded.Close, contentDescription = "Bersihkan", modifier = Modifier.size(18.dp))
                         }
                     }
                     Box(
                         modifier = Modifier
-                            .size(36.dp)
+                            .size(38.dp)
                             .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primary)
-                            .clickable { execute(textValue.text) },
+                            .background(
+                                if (textValue.text.isNotBlank()) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.surfaceContainerHighest
+                            )
+                            .clickable(enabled = textValue.text.isNotBlank()) { execute(textValue.text) },
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             Icons.Rounded.ArrowUpward,
                             contentDescription = "Jalankan",
-                            tint = MaterialTheme.colorScheme.onPrimary,
+                            tint = if (textValue.text.isNotBlank()) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(18.dp)
                         )
                     }
@@ -243,28 +252,80 @@ fun AddressOverlay(
                         modifier = Modifier.clickable(onClick = onCycleAutopilot)
                     ) {
                         Text(
-                            "Mode: ${autopilotMode.label}",
+                            autopilotMode.label,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
                             style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.secondary
+                            color = MaterialTheme.colorScheme.primary
                         )
                     }
                 }
             }
         }
 
-        Spacer(Modifier.height(14.dp))
-
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            if (aiMode) {
-                item {
-                    Text(
-                        "Contoh perintah langsung:",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+        // Current page quick-actions Chrome card
+        if (!aiMode && hasOpenPage && initialUrl.isNotEmpty()) {
+            val curHost = VisitTracker.extractHost(initialUrl).orEmpty()
+            Spacer(Modifier.height(12.dp))
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                shape = RoundedCornerShape(20.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 12.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    SiteFaviconTile(
+                        favicon = favicons[curHost],
+                        host = curHost,
+                        title = initialTitle,
+                        size = 36.dp,
+                        cornerRadius = 18.dp
                     )
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = initialTitle.ifBlank { curHost },
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = curHost.ifBlank { initialUrl },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    IconButton(onClick = { onCopyUrl(initialUrl) }, modifier = Modifier.size(36.dp)) {
+                        Icon(Icons.Rounded.ContentCopy, "Salin tautan", modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    IconButton(onClick = { onShareUrl(initialUrl) }, modifier = Modifier.size(36.dp)) {
+                        Icon(Icons.Rounded.Share, "Bagikan", modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    IconButton(
+                        onClick = {
+                            textValue = TextFieldValue(initialUrl, selection = TextRange(0, initialUrl.length))
+                            focusRequester.requestFocus()
+                        },
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Icon(Icons.Rounded.Edit, "Edit URL", modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (aiMode) {
                 items(examplePrompts) { ex ->
                     Surface(
                         color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -291,14 +352,22 @@ fun AddressOverlay(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(16.dp))
                             .clickable { execute(item.url) }
-                            .padding(horizontal = 10.dp, vertical = 9.dp),
+                            .padding(start = 10.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         if (favicons[host] != null) {
-                            SiteFaviconTile(favicons[host], host, item.title, size = 34.dp, cornerRadius = 10.dp)
+                            SiteFaviconTile(favicons[host], host, item.title, size = 34.dp, cornerRadius = 17.dp)
                         } else {
-                            Icon(Icons.Rounded.History, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Rounded.History, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                            }
                         }
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
@@ -315,6 +384,16 @@ fun AddressOverlay(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
+                        }
+                        IconButton(
+                            onClick = {
+                                val next = item.url
+                                textValue = TextFieldValue(next, selection = TextRange(next.length))
+                                focusRequester.requestFocus()
+                            },
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Icon(Icons.Rounded.NorthWest, "Masukkan ke kotak URL", modifier = Modifier.size(17.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }

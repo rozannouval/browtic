@@ -187,6 +187,11 @@ open class Main : ComponentActivity() {
         }
     }
 
+    override fun onPause() {
+        super.onPause()
+        browser.persistTabs()
+    }
+
     override fun onStop() {
         super.onStop()
         browser.persistTabs()

@@ -26,6 +26,7 @@ class BrowserPrefsMigrationTest {
         assertEquals(AutopilotMode.AUTO, s.autopilotMode)
         assertFalse("autoSubmit MUST default to false!", s.autoSubmit)
         assertTrue("autoFillQuiz defaults to true in v0.3!", s.autoFillQuiz)
+        assertTrue("restoreTabs defaults to true so tabs survive restarts/LMK!", s.restoreTabs)
         assertEquals(15, s.maxQuizPages)
         assertEquals(4, s.maxConcurrentAgents)
     }

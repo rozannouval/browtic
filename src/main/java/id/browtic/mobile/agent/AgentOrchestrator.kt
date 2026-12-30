@@ -107,7 +107,10 @@ class AgentOrchestrator(
                 AgentTaskKind.SUMMARIZE -> startSummarize(tab.id, clean)
                 AgentTaskKind.SOLVE_QUIZ -> startSolveQuiz(tab.id, clean)
                 AgentTaskKind.MULTI_RESEARCH -> startMultiTabResearch(clean)
-                AgentTaskKind.CHAT -> sendChatFollowUp(clean)
+                AgentTaskKind.CHAT -> {
+                    onRequestOpenResults()
+                    sendChatFollowUp(clean)
+                }
             }
         }
 
@@ -155,15 +158,23 @@ class AgentOrchestrator(
                     "\nKonteks tab aktif: ${tab.title} (${tab.url})"
                 } else ""
                 val candidates = browser.modelStore.candidatesForRole(browser.state.value.settings, 1)
-                    val reply = browser.modelStore.chatCompletion(
+                val isOffline = candidates.firstOrNull()?.let { LocalModelCatalog.isLocalModelId(it.id) } == true
+                val reply = browser.modelStore.chatCompletion(
                     candidates,
                     listOf(
                         ChatMessage("system", AgentWorkflows.chatSystemPrompt(lang, pageHint))
                     ) + recent,
-                    temperature = 0.35
+                    temperature = if (isOffline) 0.25 else 0.35,
+                    maxOutputTokens = 448,
+                    allowThinking = false,
+                    onPartialText = { partial ->
+                        updateAssistantMessage(assistantId, partial, emptyList(), working = true)
+                    }
                 )
                 updateAssistantMessage(assistantId, reply, tab?.url?.takeIf { it.isNotEmpty() }?.let { listOf(it) } ?: emptyList(), working = false)
-            } catch (e: Exception) {
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
                 updateAssistantMessage(assistantId, "Gagal membalas: ${e.message ?: "periksa koneksi & model AI."}", emptyList(), working = false)
             }
         }
@@ -221,9 +232,11 @@ class AgentOrchestrator(
                         candidates,
                         listOf(
                             ChatMessage("system", AgentWorkflows.summarizeSystemPrompt(lang, isOffline)),
-                            ChatMessage("user", "Instruksi: $instruction\nJudul: ${tab.title}\nURL: ${tab.url}\n\nIsi:\n${text.take(if (isOffline) 3600 else 14000)}")
+                            ChatMessage("user", "Instruksi: $instruction\nJudul: ${tab.title}\nURL: ${tab.url}\n\nIsi:\n${text.take(if (isOffline) 3200 else 14000)}")
                         ),
-                        temperature = 0.25
+                        temperature = 0.25,
+                        maxOutputTokens = 448,
+                        allowThinking = false
                     )
                 }
                 updateAssistantMessage(assistantId, summary, listOf(tab.url), working = false)
@@ -231,7 +244,9 @@ class AgentOrchestrator(
                 addReport(report)
                 _state.update { it.copy(activeSummarySheet = report) }
                 postAiDone("Ringkasan siap: ${tab.title}")
-            } catch (e: Exception) {
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
                 val err = "Gagal meringkas: ${e.message ?: "kesalahan jaringan"}"
                 updateAssistantMessage(assistantId, err, emptyList(), working = false)
                 browser.showToast(err)
@@ -368,6 +383,7 @@ class AgentOrchestrator(
                                                     .put("text", if (isCity) "Tokyo" else "36")
                                             )
                                         } else {
+                                            val primaryId = primaryCandidates.firstOrNull()?.id.orEmpty()
                                             val sysPrompt = AgentWorkflows.quizSolverSystemPrompt(lang, hasAnyCode, isOffline)
                                             val raw = browser.modelStore.chatCompletion(
                                                 primaryCandidates,
@@ -379,7 +395,9 @@ class AgentOrchestrator(
                                                         imageBase64Jpeg = if (batchIdx == 0) visionImg else null
                                                     )
                                                 ),
-                                                temperature = 0.0
+                                                temperature = 0.0,
+                                                maxOutputTokens = 320,
+                                                allowThinking = isOffline && primaryId.contains("deepseek", ignoreCase = true)
                                             )
                                             AgentActionParser.parseQuizAnswers(raw)
                                         }
@@ -492,7 +510,9 @@ class AgentOrchestrator(
                 val msg = "$totalFilled/$totalQuestions soal terisi" + if (settings.autoSubmit) "" else " · Tinjau sebelum kirim"
                 browser.showToast(msg)
                 postAiDone(msg)
-            } catch (e: Exception) {
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
                 val err = "Gagal mengerjakan soal: ${e.message ?: "terjadi kesalahan"}"
                 updateAssistantMessage(assistantId, err, visitedUrls.toList(), working = false)
                 browser.showToast(err)
@@ -539,11 +559,17 @@ class AgentOrchestrator(
             }
 
             try {
-                // Fast-path Step 0: jump straight to target search URL in 0ms without wasting an LLM roundtrip!
+                // Keep agentic navigation silent in browser history!
+                tab.suppressHistory = true
+
+                // Silent target discovery when launched from Home: NO visible search tab, NO history entry!
                 if (tab.url.isEmpty()) {
-                    val startUrl = buildFastInitialUrl(goal)
-                    updateSession(tabId, goal.take(28), AgentTaskKind.AUTOPILOT, "Membuka ${Uri.parse(startUrl).host}…", 0, maxSteps)
-                    logs.add(AgentStepLog(0, "Mulai cepat", "navigate $startUrl"))
+                    updateSession(tabId, goal.take(28), AgentTaskKind.AUTOPILOT, "Menemukan situs tujuan…", 0, maxSteps)
+                    val resolved = resolveTargetUrlSilently(goal)
+                    val startUrl = resolved ?: buildFastInitialUrl(goal)
+                    val hostLabel = runCatching { Uri.parse(startUrl).host }.getOrNull() ?: startUrl.take(36)
+                    updateSession(tabId, goal.take(28), AgentTaskKind.AUTOPILOT, "Membuka $hostLabel…", 0, maxSteps)
+                    logs.add(AgentStepLog(0, if (resolved != null) "Temukan situs senyap" else "Mulai cepat", "navigate $startUrl"))
                     browser.loadUrlInTab(tab, startUrl)
                     awaitDomInteractive(tab, 4000)
                 }
@@ -580,7 +606,12 @@ class AgentOrchestrator(
                     val reply = askNextAutopilotAction(goal, lang, obs, logs, userInstructions, repeatCount)
                     val parsed = AgentActionParser.parseAction(reply)
                     if (parsed == null) {
-                        updateAssistantMessage(assistantId, reply, listOf(tab.url), working = false)
+                        if (reply.isNotBlank()) {
+                            updateAssistantMessage(assistantId, reply, tab.url.takeIf { it.isNotEmpty() }?.let { listOf(it) } ?: emptyList(), working = false)
+                            browser.showToast("AI tidak bisa melanjutkan langkah otomatis — lihat balasan di Chat AI")
+                        } else {
+                            updateAssistantMessage(assistantId, "Model AI tidak dapat menentukan langkah berikutnya.", tab.url.takeIf { it.isNotEmpty() }?.let { listOf(it) } ?: emptyList(), working = false)
+                        }
                         break
                     }
 
@@ -664,11 +695,14 @@ class AgentOrchestrator(
                     }
                     updateAssistantMessage(assistantId, logs.takeLast(3).joinToString("\n") { "• ${it.actionLabel}" }, listOf(tab.url), working = true)
                 }
-            } catch (e: Exception) {
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
                 val err = "Autopilot berhenti: ${e.message ?: "kesalahan jaringan"}"
-                updateAssistantMessage(assistantId, err, listOf(tab.url), working = false)
+                updateAssistantMessage(assistantId, err, tab.url.takeIf { it.isNotEmpty() }?.let { listOf(it) } ?: emptyList(), working = false)
                 browser.showToast(err)
             } finally {
+                tab.suppressHistory = false
                 runCatching { evalDom(tab, "clear_visuals", JSONObject()) }
                 clearSession(tabId)
             }
@@ -720,7 +754,9 @@ class AgentOrchestrator(
                             }.distinct().take(6).joinToString("\n")
                         }.orEmpty()
                         Triple(spec.title, tab.url, "Sumber: ${tab.url}\nTautan:\n$linksText\nCuplikan:\n${text.take(2200)}")
-                    } catch (e: Exception) {
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Throwable) {
                         Triple(spec.title, tab.url, "Gagal membaca ${spec.title}: ${e.message}")
                     } finally {
                         clearSession(tab.id)
@@ -736,9 +772,11 @@ class AgentOrchestrator(
                     candidates,
                     listOf(
                         ChatMessage("system", AgentWorkflows.researchSynthesisSystemPrompt(lang, isOffline)),
-                        ChatMessage("user", "Topik: $goal\n\nData ${findings.size} tab:\n${combined.take(if (isOffline) 3400 else 14000)}")
+                        ChatMessage("user", "Topik: $goal\n\nData ${findings.size} tab:\n${combined.take(if (isOffline) 3200 else 14000)}")
                     ),
-                    temperature = 0.2
+                    temperature = 0.2,
+                    maxOutputTokens = 448,
+                    allowThinking = false
                 )
             }.getOrElse { "## Referensi dari ${findings.size} tab\n\n$combined" }
 
@@ -748,6 +786,52 @@ class AgentOrchestrator(
             postAiDone("Riset paralel selesai (${findings.size} tab)")
             browser.showToast("Riset selesai! Ketuk Chat & Hasil AI.")
         }
+    }
+
+    /** Silently discovers the best target HTTPS URL over HTTP without opening a search tab or recording history. */
+    private suspend fun resolveTargetUrlSilently(goal: String): String? = withContext(Dispatchers.IO) {
+        val urlMatch = Regex("https://\\S+").find(goal)
+        if (urlMatch != null) return@withContext urlMatch.value.trimEnd('.', ',', ')')
+
+        val bareDomain = Regex("\\b([a-z0-9-]+\\.(?:com|id|org|net|io|tv|cloud|me|gg|ac\\.id|co\\.id))\\b", RegexOption.IGNORE_CASE).find(goal)
+        val query = if (goal.contains("otakudesu", ignoreCase = true)) {
+            val cleaned = goal.replace(Regex("(?i)\\b(download|unduh|di web|di|web|anime)\\b"), " ").trim()
+            "otakudesu $cleaned"
+        } else {
+            goal.replace(Regex("(?i)\\b(buka|download|unduh|di web|tolong|saya|aku)\\b"), " ").replace(Regex("\\s+"), " ").trim()
+        }
+
+        val searchResult = runCatching {
+            val endpoint = "https://html.duckduckgo.com/html/?q=${Uri.encode(query.ifBlank { goal })}"
+            val conn = (java.net.URL(endpoint).openConnection() as javax.net.ssl.HttpsURLConnection).apply {
+                connectTimeout = 7_000
+                readTimeout = 7_000
+                instanceFollowRedirects = true
+                setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36")
+            }
+            try {
+                if (conn.responseCode in 200..299) {
+                    val html = conn.inputStream.bufferedReader(Charsets.UTF_8).use { r ->
+                        val sb = StringBuilder()
+                        val buf = CharArray(8192)
+                        while (sb.length < 220_000) {
+                            val n = r.read(buf)
+                            if (n <= 0) break
+                            sb.append(buf, 0, n)
+                        }
+                        sb.toString()
+                    }
+                    val targets = AgentActionParser.extractDuckDuckGoTargets(html)
+                    AgentActionParser.pickBestSilentTarget(goal, targets)
+                } else null
+            } finally {
+                runCatching { conn.disconnect() }
+            }
+        }.getOrNull()
+
+        if (searchResult != null && BrowserController.isSafeWebUrl(searchResult)) return@withContext searchResult
+        if (bareDomain != null) return@withContext "https://${bareDomain.groupValues[1].lowercase(Locale.ROOT)}"
+        null
     }
 
     private fun buildFastInitialUrl(goal: String): String {
@@ -778,8 +862,14 @@ class AgentOrchestrator(
         } else ""
         val warn = if (repeatCount > 0) "\nPERINGATAN: aksi terakhir berulang $repeatCount kali. Pilih elemen/strategi lain." else ""
         val sys = AgentWorkflows.autopilotSystemPrompt(lang, isOffline)
-        val user = "Tujuan: $goal$userFollowUp\nURL: ${obs.optString("url")}\nJudul: ${obs.optString("title")}\nRiwayat:\n$histText$warn\nDownloadLinks: ${obs.optJSONArray("downloadLinks")}\nElemen: ${obs.optJSONArray("elements")}\nTeks: ${obs.optString("text").take(if (isOffline) 600 else 1100)}"
-        return browser.modelStore.chatCompletion(candidates, listOf(ChatMessage("system", sys), ChatMessage("user", user)), temperature = 0.05)
+        val user = "Tujuan: $goal$userFollowUp\nURL: ${obs.optString("url")}\nJudul: ${obs.optString("title")}\nRiwayat:\n$histText$warn\nDownloadLinks: ${obs.optJSONArray("downloadLinks")}\nElemen: ${obs.optJSONArray("elements")}\nTeks: ${obs.optString("text").take(if (isOffline) 550 else 1100)}"
+        return browser.modelStore.chatCompletion(
+            candidates,
+            listOf(ChatMessage("system", sys), ChatMessage("user", user)),
+            temperature = 0.05,
+            maxOutputTokens = 160,
+            allowThinking = false
+        )
     }
 
     private fun salvageAnswers(raw: String): JSONArray {
@@ -797,9 +887,16 @@ class AgentOrchestrator(
             if (!tab.isLoading && tab.progress >= 75) return
             val wv = tab.webView
             if (wv != null && tab.progress >= 45) {
-                val ready = suspendCancellableCoroutine<String?> { cont ->
-                    wv.evaluateJavascript("document.readyState") { raw ->
-                        if (cont.isActive) cont.resume(raw?.trim('"'))
+                val ready = withContext(Dispatchers.Main.immediate) {
+                    suspendCancellableCoroutine<String?> { cont ->
+                        val done = java.util.concurrent.atomic.AtomicBoolean(false)
+                        try {
+                            wv.evaluateJavascript("document.readyState") { raw ->
+                                if (done.compareAndSet(false, true) && cont.isActive) cont.resume(raw?.trim('"'))
+                            }
+                        } catch (_: Throwable) {
+                            if (done.compareAndSet(false, true) && cont.isActive) cont.resume(null)
+                        }
                     }
                 }
                 if (ready == "interactive" || ready == "complete") {

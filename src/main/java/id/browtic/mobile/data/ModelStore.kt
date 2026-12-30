@@ -193,7 +193,10 @@ class ModelStore(
     suspend fun chatCompletion(
         candidates: List<ModelConfig>,
         messages: List<ChatMessage>,
-        temperature: Double = 0.2
+        temperature: Double = 0.2,
+        maxOutputTokens: Int = 384,
+        allowThinking: Boolean = false,
+        onPartialText: ((String) -> Unit)? = null
     ): String {
         if (candidates.isEmpty()) throw IOException("Belum ada model AI (cloud atau offline). Buka Setelan → Agentic AI.")
         var lastError = "Layanan AI tidak merespons."
@@ -203,9 +206,17 @@ class ModelStore(
                     val local = localEngine ?: throw RetryableAiException("Engine offline tidak tersedia.")
                     val sys = messages.firstOrNull { it.role == "system" }?.content.orEmpty()
                     val user = messages.filter { it.role != "system" }.joinToString("\n\n") { it.content }
-                    return local.generate(model.id, sys, user)
+                    return local.generate(
+                        modelId = model.id,
+                        systemPrompt = sys,
+                        userPrompt = user,
+                        temperature = temperature,
+                        maxOutputTokens = maxOutputTokens,
+                        allowThinking = allowThinking,
+                        onPartialText = onPartialText
+                    )
                 }
-                return callSingleModel(model, messages, temperature)
+                return LocalLlmEngine.stripThinkingTags(callSingleModel(model, messages, temperature))
             } catch (e: RetryableAiException) {
                 lastError = e.message ?: lastError
             } catch (e: kotlinx.coroutines.CancellationException) {

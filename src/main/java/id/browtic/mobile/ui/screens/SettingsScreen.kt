@@ -251,7 +251,7 @@ fun SettingsScreen(
 
 private data class RootEntry(
     val title: String,
-    val subtitle: String,
+    val keywords: String,
     val icon: ImageVector? = null,
     val leading: (@Composable () -> Unit)? = null,
     val onClick: () -> Unit
@@ -273,19 +273,19 @@ private fun SettingsRootList(
     val coreGroup = listOf(
         RootEntry(
             title = "Agentic AI",
-            subtitle = "Autopilot ${settings.autopilotMode.label} · Auto-submit ${if (settings.autoSubmit) "ON" else "OFF"}",
+            keywords = "autopilot ai model offline local api key kuis soal ${settings.autopilotMode.label}",
             icon = Icons.Rounded.AutoAwesome,
             onClick = { onNavigate(SettingsPage.AGENT) }
         ),
         RootEntry(
             title = "Mesin telusur",
-            subtitle = settings.engine.label,
-            leading = { SearchEngineLogo(settings.engine, size = 28.dp) },
+            keywords = "search engine google duckduckgo bing brave ecosia ${settings.engine.label}",
+            leading = { SearchEngineLogo(settings.engine, size = 26.dp) },
             onClick = { onNavigate(SettingsPage.ENGINE) }
         ),
         RootEntry(
             title = "Tampilan",
-            subtitle = "${settings.theme.label} · Teks ${settings.textZoom}%",
+            keywords = "tema gelap terang sistem dynamic color font ukuran teks animasi ${settings.theme.label}",
             icon = Icons.Rounded.Palette,
             onClick = { onNavigate(SettingsPage.APPEARANCE) }
         )
@@ -293,32 +293,32 @@ private fun SettingsRootList(
 
     val privacyGroup = listOf(
         RootEntry(
-            title = "Privasi, Iklan & Unduhan",
-            subtitle = "AdBlock ${if (settings.adBlockEnabled) "ON ($blockedAdsCount)" else "OFF"} · Konfirmasi unduhan ${if (settings.confirmBeforeDownload) "ON" else "OFF"}",
+            title = "Privasi & keamanan",
+            keywords = "adblock iklan popup unduhan download histori cookie javascript safe browsing $blockedAdsCount",
             icon = Icons.Rounded.Shield,
             onClick = { onNavigate(SettingsPage.PRIVACY) }
         ),
         RootEntry(
             title = "Profil lokal",
-            subtitle = if (isIncognito) "Mode samaran" else profileName.ifBlank { "Default perangkat" },
+            keywords = "akun profil google samaran $profileName ${if (isIncognito) "samaran" else ""}",
             icon = Icons.Rounded.Person,
             onClick = { onNavigate(SettingsPage.PROFILE) }
         ),
         RootEntry(
             title = "Browser default",
-            subtitle = "Buka tautan dari aplikasi lain di Browtic",
+            keywords = "default tautan link aplikasi sistem",
             icon = Icons.Rounded.Language,
             onClick = onSetDefaultBrowser
         ),
         RootEntry(
             title = "Isi otomatis & sandi",
-            subtitle = "Layanan isi otomatis Android",
+            keywords = "autofill password sandi android",
             icon = Icons.Rounded.Key,
             onClick = onOpenAutofill
         ),
         RootEntry(
             title = "Notifikasi",
-            subtitle = "Aktivitas unduhan & AI latar belakang",
+            keywords = "notif download unduhan ai latar belakang",
             icon = Icons.Rounded.Notifications,
             onClick = onOpenSystemNotifications
         )
@@ -327,15 +327,15 @@ private fun SettingsRootList(
     val appGroup = listOf(
         RootEntry(
             title = "Tentang Browtic",
-            subtitle = "Versi 0.6.0 · Periksa pembaruan & demo soal",
-            leading = { BrowticEmblem(size = 28.dp) },
+            keywords = "versi update pembaruan github demo soal 0.7.0",
+            leading = { BrowticEmblem(size = 26.dp) },
             onClick = { onNavigate(SettingsPage.ABOUT) }
         )
     )
 
     val q = search.trim().lowercase()
     val filteredAll = (coreGroup + privacyGroup + appGroup).filter {
-        q.isEmpty() || it.title.lowercase().contains(q) || it.subtitle.lowercase().contains(q)
+        q.isEmpty() || it.title.lowercase().contains(q) || it.keywords.lowercase().contains(q)
     }
 
     LazyColumn(
@@ -343,7 +343,6 @@ private fun SettingsRootList(
         modifier = Modifier.fillMaxSize()
     ) {
         item {
-            // Pixel-style pill search input
             Surface(
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 shape = RoundedCornerShape(999.dp),
@@ -375,12 +374,16 @@ private fun SettingsRootList(
             }
         }
 
+        val chevron: @Composable () -> Unit = {
+            Icon(Icons.Rounded.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+        }
+
         if (q.isNotEmpty()) {
             item { ExpressiveSectionTitle("Hasil pencarian") }
             item {
                 ExpressiveGroupedColumn(itemCount = filteredAll.size) { idx, shape ->
                     val e = filteredAll[idx]
-                    ExpressiveSettingRow(e.title, e.subtitle, e.icon, e.leading, shape = shape, onClick = e.onClick)
+                    ExpressiveSettingRow(e.title, icon = e.icon, leadingContent = e.leading, trailingContent = chevron, shape = shape, onClick = e.onClick)
                 }
             }
         } else {
@@ -388,21 +391,21 @@ private fun SettingsRootList(
             item {
                 ExpressiveGroupedColumn(itemCount = coreGroup.size) { idx, shape ->
                     val e = coreGroup[idx]
-                    ExpressiveSettingRow(e.title, e.subtitle, e.icon, e.leading, shape = shape, onClick = e.onClick)
+                    ExpressiveSettingRow(e.title, icon = e.icon, leadingContent = e.leading, trailingContent = chevron, shape = shape, onClick = e.onClick)
                 }
             }
             item { ExpressiveSectionTitle("Privasi & Sistem") }
             item {
                 ExpressiveGroupedColumn(itemCount = privacyGroup.size) { idx, shape ->
                     val e = privacyGroup[idx]
-                    ExpressiveSettingRow(e.title, e.subtitle, e.icon, e.leading, shape = shape, onClick = e.onClick)
+                    ExpressiveSettingRow(e.title, icon = e.icon, leadingContent = e.leading, trailingContent = chevron, shape = shape, onClick = e.onClick)
                 }
             }
             item { ExpressiveSectionTitle("Aplikasi") }
             item {
                 ExpressiveGroupedColumn(itemCount = appGroup.size) { idx, shape ->
                     val e = appGroup[idx]
-                    ExpressiveSettingRow(e.title, e.subtitle, e.icon, e.leading, shape = shape, onClick = e.onClick)
+                    ExpressiveSettingRow(e.title, icon = e.icon, leadingContent = e.leading, trailingContent = chevron, shape = shape, onClick = e.onClick)
                 }
             }
         }
@@ -430,8 +433,7 @@ private fun EngineSettingsView(
             val selected = settings.engine == eng
             ExpressiveSettingRow(
                 title = eng.label,
-                subtitle = eng.domainHint,
-                leadingContent = { SearchEngineLogo(eng, size = 32.dp) },
+                leadingContent = { SearchEngineLogo(eng, size = 30.dp) },
                 trailingContent = if (selected) {
                     { Icon(Icons.Rounded.Check, null, tint = MaterialTheme.colorScheme.primary) }
                 } else null,
@@ -504,33 +506,24 @@ private fun AgentSettingsView(
                 }
             }
         }
-        Text(
-            text = settings.autopilotMode.subtitle,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(start = 8.dp, top = 8.dp, end = 8.dp)
-        )
 
         ExpressiveSectionTitle("Eksekusi & Kuis")
         ExpressiveGroupedColumn(itemCount = 3) { idx, shape ->
             when (idx) {
                 0 -> ExpressiveSwitchRow(
                     title = "Tampilkan proses AI",
-                    subtitle = "Beralih ke tab yang sedang dibuka agen",
                     icon = Icons.Rounded.Visibility,
                     checked = settings.watchAgent,
                     shape = shape
                 ) { v -> onUpdateSettings { it.copy(watchAgent = v) } }
                 1 -> ExpressiveSwitchRow(
                     title = "Isi jawaban soal di situs",
-                    subtitle = "Mendukung kode, pilihan ganda, Google Forms, & essay",
                     icon = Icons.Rounded.Checklist,
                     checked = settings.autoFillQuiz,
                     shape = shape
                 ) { v -> onUpdateSettings { it.copy(autoFillQuiz = v) } }
                 else -> ExpressiveSwitchRow(
                     title = "Kirim / Submit otomatis",
-                    subtitle = "Mati secara default demi keamanan",
                     icon = Icons.Rounded.Send,
                     checked = settings.autoSubmit,
                     shape = shape
@@ -568,8 +561,7 @@ private fun AgentSettingsView(
         ExpressiveGroupedColumn(itemCount = cloudModels.size + 2) { idx, shape ->
             when {
                 idx == 0 -> ExpressiveSettingRow(
-                    title = "Model Offline (Lokal)",
-                    subtitle = if (offlineDownloadedCount > 0) "$offlineDownloadedCount model terpasang · Tanpa limit" else "Unduh Gemma / Qwen / DeepSeek untuk jalan offline",
+                    title = if (offlineDownloadedCount > 0) "Model Offline ($offlineDownloadedCount)" else "Model Offline (Lokal)",
                     icon = Icons.Rounded.Download,
                     trailingContent = { Icon(Icons.Rounded.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
                     shape = shape,
@@ -580,8 +572,7 @@ private fun AgentSettingsView(
                     val preset = AiProviderPreset.matchEndpoint(m.endpoint)
                     ExpressiveSettingRow(
                         title = m.name,
-                        subtitle = "${preset.label} · ${m.model}",
-                        leadingContent = { AiProviderLogo(preset, size = 32.dp) },
+                        leadingContent = { AiProviderLogo(preset, size = 30.dp) },
                         trailingContent = { Icon(Icons.Rounded.Edit, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp)) },
                         shape = shape,
                         onClick = { onEditModel(m) }
@@ -589,7 +580,6 @@ private fun AgentSettingsView(
                 }
                 else -> ExpressiveSettingRow(
                     title = "Tambah model cloud",
-                    subtitle = "Groq (super cepat), Gemini, OpenAI, OpenRouter, Mistral",
                     icon = Icons.Rounded.Add,
                     shape = shape,
                     onClick = { onEditModel(null) }
@@ -798,7 +788,6 @@ private fun AppearanceSettingsView(
             if (idx == 0) {
                 ExpressiveSwitchRow(
                     title = "Warna dinamis (Material You)",
-                    subtitle = "Selaraskan palet dengan wallpaper Android 12+",
                     icon = Icons.Rounded.Palette,
                     checked = settings.dynamicColor,
                     shape = shape
@@ -806,7 +795,6 @@ private fun AppearanceSettingsView(
             } else {
                 ExpressiveSwitchRow(
                     title = "Kurangi animasi",
-                    subtitle = "Matikan animasi berputar & pegas",
                     icon = Icons.Rounded.MotionPhotosOff,
                     checked = settings.reduceMotion,
                     shape = shape
@@ -847,7 +835,6 @@ private fun PrivacySettingsView(
             if (idx == 0) {
                 ExpressiveSwitchRow(
                     title = "Pemblokir iklan & popup",
-                    subtitle = "Otomatis menutup iklan & popup bandel ($blockedAdsCount diblokir)",
                     icon = Icons.Rounded.Shield,
                     checked = settings.adBlockEnabled,
                     shape = shape
@@ -855,7 +842,6 @@ private fun PrivacySettingsView(
             } else {
                 ExpressiveSwitchRow(
                     title = "Konfirmasi sebelum mengunduh",
-                    subtitle = "Matikan agar file langsung diunduh tanpa dialog",
                     icon = Icons.Rounded.Download,
                     checked = settings.confirmBeforeDownload,
                     shape = shape
@@ -866,19 +852,19 @@ private fun PrivacySettingsView(
         ExpressiveSectionTitle("Privasi Penjelajahan")
         ExpressiveGroupedColumn(itemCount = if (settings.saveHistory) 5 else 4) { idx, shape ->
             when {
-                idx == 0 -> ExpressiveSwitchRow("Simpan histori & shortcut", "Catat situs paling sering dikunjungi", Icons.Rounded.History, settings.saveHistory, shape) { v ->
+                idx == 0 -> ExpressiveSwitchRow("Simpan histori & shortcut", null, Icons.Rounded.History, settings.saveHistory, shape) { v ->
                     onUpdateSettings { it.copy(saveHistory = v) }
                 }
-                settings.saveHistory && idx == 1 -> ExpressiveSwitchRow("Pulihkan tab terakhir", "Buka ulang URL saat aplikasi dimulai", Icons.Rounded.Restore, settings.restoreTabs, shape) { v ->
+                settings.saveHistory && idx == 1 -> ExpressiveSwitchRow("Pulihkan tab terakhir", null, Icons.Rounded.Restore, settings.restoreTabs, shape) { v ->
                     onUpdateSettings { it.copy(restoreTabs = v) }
                 }
-                (settings.saveHistory && idx == 2) || (!settings.saveHistory && idx == 1) -> ExpressiveSwitchRow("Cookie pihak ketiga", "Diperlukan beberapa situs login & video", Icons.Rounded.Cookie, settings.thirdPartyCookies, shape) { v ->
+                (settings.saveHistory && idx == 2) || (!settings.saveHistory && idx == 1) -> ExpressiveSwitchRow("Cookie pihak ketiga", null, Icons.Rounded.Cookie, settings.thirdPartyCookies, shape) { v ->
                     onUpdateSettings { it.copy(thirdPartyCookies = v) }
                 }
-                (settings.saveHistory && idx == 3) || (!settings.saveHistory && idx == 2) -> ExpressiveSwitchRow("JavaScript", "Wajib untuk situs modern & Agentic AI", Icons.Rounded.Code, settings.javaScriptEnabled, shape) { v ->
+                (settings.saveHistory && idx == 3) || (!settings.saveHistory && idx == 2) -> ExpressiveSwitchRow("JavaScript", null, Icons.Rounded.Code, settings.javaScriptEnabled, shape) { v ->
                     onUpdateSettings { it.copy(javaScriptEnabled = v) }
                 }
-                else -> ExpressiveSwitchRow("Safe Browsing", "Perlindungan dari situs berbahaya", Icons.Rounded.Shield, settings.safeBrowsing, shape) { v ->
+                else -> ExpressiveSwitchRow("Safe Browsing", null, Icons.Rounded.Shield, settings.safeBrowsing, shape) { v ->
                     onUpdateSettings { it.copy(safeBrowsing = v) }
                 }
             }
@@ -887,8 +873,8 @@ private fun PrivacySettingsView(
         ExpressiveSectionTitle("Hapus Data")
         ExpressiveSettingRow(
             title = "Hapus data penjelajahan",
-            subtitle = "Histori, cache, cookie, dan hasil chat AI",
             icon = Icons.Rounded.DeleteSweep,
+            trailingContent = { Icon(Icons.Rounded.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp)) },
             shape = expressiveItemShape(0, 1),
             onClick = onOpenClearData
         )
@@ -949,20 +935,14 @@ private fun AboutSettingsView(
         Spacer(Modifier.height(10.dp))
         BrowticEmblem(size = 76.dp)
         Spacer(Modifier.height(12.dp))
-        Text("Browtic 0.6.0", style = MaterialTheme.typography.headlineMedium)
-        Spacer(Modifier.height(4.dp))
-        Text(
-            "Agentic Mobile Browser · Material 3 · LiteRT-LM Offline",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+        Text("Browtic 0.7.0", style = MaterialTheme.typography.headlineMedium)
         Spacer(Modifier.height(22.dp))
 
         ExpressiveGroupedColumn(itemCount = 2) { idx, shape ->
             if (idx == 0) {
                 ExpressiveSettingRow(
                     title = if (checking) "Memeriksa pembaruan…" else "Periksa pembaruan",
-                    subtitle = statusText ?: "Cek rilis terbaru di GitHub Releases",
+                    subtitle = statusText,
                     icon = Icons.Rounded.SystemUpdate,
                     shape = shape,
                     onClick = {
@@ -970,7 +950,7 @@ private fun AboutSettingsView(
                         checking = true
                         statusText = null
                         scope.launch {
-                            val res = UpdateChecker.checkLatestRelease("0.6.0")
+                            val res = UpdateChecker.checkLatestRelease("0.7.0")
                             checking = false
                             res.onSuccess { info ->
                                 updateInfo = info
@@ -984,7 +964,6 @@ private fun AboutSettingsView(
             } else {
                 ExpressiveSettingRow(
                     title = "Coba dua halaman soal",
-                    subtitle = "Demo lokal tanpa API key",
                     icon = Icons.Rounded.Checklist,
                     shape = shape,
                     onClick = onOpenDemoQuiz

@@ -149,16 +149,21 @@ fun BrowticApp(
     }
 
     val handleBack: () -> Unit = {
-        when (val ov = overlay) {
-            is AppOverlay.Settings -> {
+        when {
+            menuOpen -> menuOpen = false
+            groupDialogOpen -> groupDialogOpen = false
+            agentState.activeSummarySheet != null -> agent.dismissSummarySheet()
+            agentState.pendingApproval != null -> agent.dismissApproval()
+            overlay is AppOverlay.Settings -> {
+                val ov = overlay as AppOverlay.Settings
                 if (ov.page == SettingsPage.MODEL_EDIT || ov.page == SettingsPage.OFFLINE_MODELS) overlay = AppOverlay.Settings(SettingsPage.AGENT)
                 else if (ov.page != SettingsPage.ROOT) overlay = AppOverlay.Settings(SettingsPage.ROOT)
                 else overlay = AppOverlay.None
             }
-            AppOverlay.None -> {
+            overlay != AppOverlay.None -> overlay = AppOverlay.None
+            else -> {
                 if (!browser.goBack()) onExitApp()
             }
-            else -> overlay = AppOverlay.None
         }
     }
     BackHandler(enabled = true, onBack = handleBack)
@@ -213,6 +218,7 @@ fun BrowticApp(
                             adBlockEnabled = browserState.settings.adBlockEnabled,
                             blockedAdsCount = browserState.blockedAdsCount,
                             chatCount = agentState.chatMessages.size,
+                            autopilotLabel = browserState.settings.autopilotMode.label,
                             onDismiss = { menuOpen = false },
                             onBack = { browser.goBack() },
                             onForward = { browser.goForward() },
@@ -318,6 +324,7 @@ fun BrowticApp(
                 when (val ov = overlay) {
                     is AppOverlay.Address -> AddressOverlay(
                         initialUrl = activeTab.url,
+                        initialTitle = activeTab.title,
                         initialAiMode = ov.aiMode,
                         hasOpenPage = !activeTab.isHome,
                         autopilotMode = browserState.settings.autopilotMode,
@@ -325,6 +332,12 @@ fun BrowticApp(
                         favicons = favicons,
                         isIncognito = browserState.isIncognito,
                         onCycleAutopilot = cycleAutopilot,
+                        onCopyUrl = { url ->
+                            context.getSystemService(android.content.ClipboardManager::class.java)
+                                ?.setPrimaryClip(android.content.ClipData.newPlainText("URL", url))
+                            browser.showToast("Tautan disalin")
+                        },
+                        onShareUrl = onShareUrl,
                         onDismiss = { overlay = AppOverlay.None },
                         onNavigate = { browser.navigate(it) },
                         onPromptAi = { agent.submitPrompt(it) }
