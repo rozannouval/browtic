@@ -227,11 +227,12 @@ class ModelStore(
 
         val conn = (URL(config.endpoint).openConnection() as HttpsURLConnection).apply {
             instanceFollowRedirects = false
-            connectTimeout = 15_000
-            readTimeout = 75_000
+            connectTimeout = 10_000
+            readTimeout = 45_000
             doOutput = true
             requestMethod = "POST"
             setRequestProperty("Content-Type", "application/json")
+            setRequestProperty("Connection", "keep-alive")
             setRequestProperty("Authorization", "Bearer $apiKey")
         }
 

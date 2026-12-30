@@ -16,59 +16,71 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
-import kotlinx.coroutines.launch
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Checklist
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.Cookie
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.MotionPhotosOff
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Send
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LargeTopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import id.browtic.mobile.data.AiProviderPreset
 import id.browtic.mobile.data.AppThemeMode
@@ -76,9 +88,17 @@ import id.browtic.mobile.data.AutopilotMode
 import id.browtic.mobile.data.BrowserSettings
 import id.browtic.mobile.data.ModelConfig
 import id.browtic.mobile.data.SearchEngine
+import id.browtic.mobile.data.UpdateChecker
+import id.browtic.mobile.data.UpdateInfo
 import id.browtic.mobile.ui.components.AiProviderLogo
 import id.browtic.mobile.ui.components.BrowticEmblem
+import id.browtic.mobile.ui.components.ExpressiveGroupedColumn
+import id.browtic.mobile.ui.components.ExpressiveSectionTitle
+import id.browtic.mobile.ui.components.ExpressiveSettingRow
+import id.browtic.mobile.ui.components.ExpressiveSwitchRow
 import id.browtic.mobile.ui.components.SearchEngineLogo
+import id.browtic.mobile.ui.theme.expressiveItemShape
+import kotlinx.coroutines.launch
 
 enum class SettingsPage(val title: String) {
     ROOT("Setelan"),
@@ -117,15 +137,30 @@ fun SettingsScreen(
     onOpenUrlExternal: (String) -> Unit,
     onToast: (String) -> Unit
 ) {
+    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+
     Scaffold(
+        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
-            TopAppBar(
-                title = { Text(page.title) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Kembali") }
+            LargeTopAppBar(
+                title = {
+                    Text(
+                        text = page.title,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background)
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Kembali")
+                    }
+                },
+                scrollBehavior = scrollBehavior,
+                colors = TopAppBarDefaults.largeTopAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background,
+                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer
+                )
             )
         }
     ) { padding ->
@@ -135,6 +170,7 @@ fun SettingsScreen(
                     settings = settings,
                     profileName = profileName,
                     isIncognito = isIncognito,
+                    blockedAdsCount = blockedAdsCount,
                     onNavigate = onNavigatePage,
                     onSetDefaultBrowser = onSetDefaultBrowser,
                     onOpenAutofill = onOpenAutofill,
@@ -194,95 +230,164 @@ fun SettingsScreen(
     }
 }
 
+private data class RootEntry(
+    val title: String,
+    val subtitle: String,
+    val icon: ImageVector? = null,
+    val leading: (@Composable () -> Unit)? = null,
+    val onClick: () -> Unit
+)
+
 @Composable
 private fun SettingsRootList(
     settings: BrowserSettings,
     profileName: String,
     isIncognito: Boolean,
+    blockedAdsCount: Int,
     onNavigate: (SettingsPage) -> Unit,
     onSetDefaultBrowser: () -> Unit,
     onOpenAutofill: () -> Unit,
     onOpenSystemNotifications: () -> Unit
 ) {
     var search by remember { mutableStateOf("") }
-    data class RowSpec(val title: String, val sub: String, val icon: ImageVector, val leading: (@Composable () -> Unit)? = null, val onClick: () -> Unit)
 
-    val rows = listOf(
-        RowSpec("Agentic AI", "Autopilot: ${settings.autopilotMode.label} · Auto-Submit ${if (settings.autoSubmit) "ON" else "OFF"}", Icons.Rounded.AutoAwesome) {
-            onNavigate(SettingsPage.AGENT)
-        },
-        RowSpec("Mesin telusur", settings.engine.label, Icons.Rounded.Search, leading = { SearchEngineLogo(settings.engine, size = 34.dp) }) {
-            onNavigate(SettingsPage.ENGINE)
-        },
-        RowSpec("Tampilan", "${settings.theme.label} · ${settings.textZoom}%", Icons.Rounded.Palette) {
-            onNavigate(SettingsPage.APPEARANCE)
-        },
-        RowSpec("Privasi & keamanan", "HTTPS · Safe Browsing ${if (settings.safeBrowsing) "Aktif" else "Mati"}", Icons.Rounded.Shield) {
-            onNavigate(SettingsPage.PRIVACY)
-        },
-        RowSpec("Profil lokal", if (isIncognito) "Mode samaran" else profileName.ifBlank { "Pilih akun perangkat" }, Icons.Rounded.Person) {
-            onNavigate(SettingsPage.PROFILE)
-        },
-        RowSpec("Browser default", "Buka tautan dari aplikasi lain di Browtic", Icons.Rounded.Language, onClick = onSetDefaultBrowser),
-        RowSpec("Isi otomatis & sandi", "Gunakan layanan isi otomatis Android", Icons.Rounded.Key, onClick = onOpenAutofill),
-        RowSpec("Notifikasi", "Pemberitahuan tugas AI selesai", Icons.Rounded.Notifications, onClick = onOpenSystemNotifications),
-        RowSpec("Tentang Browtic", "Versi 0.4.0 · Cek pembaruan & demo", Icons.Rounded.Info, leading = { BrowticEmblem(size = 34.dp) }) {
-            onNavigate(SettingsPage.ABOUT)
-        }
+    val coreGroup = listOf(
+        RootEntry(
+            title = "Agentic AI",
+            subtitle = "Autopilot ${settings.autopilotMode.label} · Auto-submit ${if (settings.autoSubmit) "ON" else "OFF"}",
+            icon = Icons.Rounded.AutoAwesome,
+            onClick = { onNavigate(SettingsPage.AGENT) }
+        ),
+        RootEntry(
+            title = "Mesin telusur",
+            subtitle = settings.engine.label,
+            leading = { SearchEngineLogo(settings.engine, size = 28.dp) },
+            onClick = { onNavigate(SettingsPage.ENGINE) }
+        ),
+        RootEntry(
+            title = "Tampilan",
+            subtitle = "${settings.theme.label} · Teks ${settings.textZoom}%",
+            icon = Icons.Rounded.Palette,
+            onClick = { onNavigate(SettingsPage.APPEARANCE) }
+        )
     )
 
-    val filtered = remember(search, rows) {
-        val q = search.trim().lowercase()
-        if (q.isEmpty()) rows else rows.filter { it.title.lowercase().contains(q) || it.sub.lowercase().contains(q) }
+    val privacyGroup = listOf(
+        RootEntry(
+            title = "Privasi, Iklan & Unduhan",
+            subtitle = "AdBlock ${if (settings.adBlockEnabled) "ON ($blockedAdsCount)" else "OFF"} · Konfirmasi unduhan ${if (settings.confirmBeforeDownload) "ON" else "OFF"}",
+            icon = Icons.Rounded.Shield,
+            onClick = { onNavigate(SettingsPage.PRIVACY) }
+        ),
+        RootEntry(
+            title = "Profil lokal",
+            subtitle = if (isIncognito) "Mode samaran" else profileName.ifBlank { "Default perangkat" },
+            icon = Icons.Rounded.Person,
+            onClick = { onNavigate(SettingsPage.PROFILE) }
+        ),
+        RootEntry(
+            title = "Browser default",
+            subtitle = "Buka tautan dari aplikasi lain di Browtic",
+            icon = Icons.Rounded.Language,
+            onClick = onSetDefaultBrowser
+        ),
+        RootEntry(
+            title = "Isi otomatis & sandi",
+            subtitle = "Layanan isi otomatis Android",
+            icon = Icons.Rounded.Key,
+            onClick = onOpenAutofill
+        ),
+        RootEntry(
+            title = "Notifikasi",
+            subtitle = "Aktivitas unduhan & AI latar belakang",
+            icon = Icons.Rounded.Notifications,
+            onClick = onOpenSystemNotifications
+        )
+    )
+
+    val appGroup = listOf(
+        RootEntry(
+            title = "Tentang Browtic",
+            subtitle = "Versi 0.5.0 · Periksa pembaruan & demo soal",
+            leading = { BrowticEmblem(size = 28.dp) },
+            onClick = { onNavigate(SettingsPage.ABOUT) }
+        )
+    )
+
+    val q = search.trim().lowercase()
+    val filteredAll = (coreGroup + privacyGroup + appGroup).filter {
+        q.isEmpty() || it.title.lowercase().contains(q) || it.subtitle.lowercase().contains(q)
     }
 
     LazyColumn(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        modifier = Modifier.fillMaxSize()
     ) {
         item {
-            OutlinedTextField(
-                value = search,
-                onValueChange = { search = it },
-                placeholder = { Text("Telusuri setelan") },
-                leadingIcon = { Icon(Icons.Rounded.Search, null) },
-                singleLine = true,
-                shape = RoundedCornerShape(22.dp),
-                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
-            )
-        }
-        items(filtered) { item ->
+            // Pixel-style pill search input
             Surface(
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                shape = RoundedCornerShape(20.dp),
-                modifier = Modifier.fillMaxWidth().clickable(onClick = item.onClick)
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                shape = RoundedCornerShape(999.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp)
+                    .padding(bottom = 4.dp)
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
+                    modifier = Modifier.padding(horizontal = 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    if (item.leading != null) {
-                        item.leading.invoke()
-                    } else {
-                        Box(
-                            modifier = Modifier
-                                .size(34.dp)
-                                .clip(RoundedCornerShape(11.dp))
-                                .background(MaterialTheme.colorScheme.primaryContainer),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(item.icon, null, tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.size(19.dp))
+                    Icon(Icons.Rounded.Search, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+                    Box(modifier = Modifier.weight(1f)) {
+                        if (search.isEmpty()) {
+                            Text("Telusuri setelan", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
+                        BasicTextField(
+                            value = search,
+                            onValueChange = { search = it },
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
+                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                            modifier = Modifier.fillMaxWidth()
+                        )
                     }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(item.title, style = MaterialTheme.typography.titleMedium)
-                        Text(item.sub, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    Icon(Icons.Rounded.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
+
+        if (q.isNotEmpty()) {
+            item { ExpressiveSectionTitle("Hasil pencarian") }
+            item {
+                ExpressiveGroupedColumn(itemCount = filteredAll.size) { idx, shape ->
+                    val e = filteredAll[idx]
+                    ExpressiveSettingRow(e.title, e.subtitle, e.icon, e.leading, shape = shape, onClick = e.onClick)
+                }
+            }
+        } else {
+            item { ExpressiveSectionTitle("Penjelajahan & AI") }
+            item {
+                ExpressiveGroupedColumn(itemCount = coreGroup.size) { idx, shape ->
+                    val e = coreGroup[idx]
+                    ExpressiveSettingRow(e.title, e.subtitle, e.icon, e.leading, shape = shape, onClick = e.onClick)
+                }
+            }
+            item { ExpressiveSectionTitle("Privasi & Sistem") }
+            item {
+                ExpressiveGroupedColumn(itemCount = privacyGroup.size) { idx, shape ->
+                    val e = privacyGroup[idx]
+                    ExpressiveSettingRow(e.title, e.subtitle, e.icon, e.leading, shape = shape, onClick = e.onClick)
+                }
+            }
+            item { ExpressiveSectionTitle("Aplikasi") }
+            item {
+                ExpressiveGroupedColumn(itemCount = appGroup.size) { idx, shape ->
+                    val e = appGroup[idx]
+                    ExpressiveSettingRow(e.title, e.subtitle, e.icon, e.leading, shape = shape, onClick = e.onClick)
+                }
+            }
+        }
+        item { Spacer(Modifier.height(28.dp)) }
     }
 }
 
@@ -293,81 +398,57 @@ private fun EngineSettingsView(
     onToast: (String) -> Unit
 ) {
     var customUrl by remember(settings.customEngineTemplate) { mutableStateOf(settings.customEngineTemplate) }
+    val engines = SearchEngine.entries
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+            .padding(horizontal = 16.dp, vertical = 8.dp)
     ) {
-        Text(
-            "Pilih mesin telusur utama dengan logo masing-masing penyedia.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shape = RoundedCornerShape(24.dp)) {
-            Column {
-                SearchEngine.entries.forEachIndexed { idx, eng ->
-                    val selected = settings.engine == eng
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onUpdateSettings { it.copy(engine = eng) } }
-                            .background(if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f) else Color.Transparent)
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        SearchEngineLogo(eng, size = 40.dp)
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(eng.label, style = MaterialTheme.typography.titleMedium, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium)
-                            Text(eng.domainHint, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        if (selected) {
-                            Box(
-                                modifier = Modifier.size(26.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(Icons.Rounded.Check, null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(16.dp))
-                            }
-                        }
-                    }
-                    if (idx < SearchEngine.entries.lastIndex) {
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-                    }
-                }
-            }
+        ExpressiveGroupedColumn(itemCount = engines.size) { idx, shape ->
+            val eng = engines[idx]
+            val selected = settings.engine == eng
+            ExpressiveSettingRow(
+                title = eng.label,
+                subtitle = eng.domainHint,
+                leadingContent = { SearchEngineLogo(eng, size = 32.dp) },
+                trailingContent = if (selected) {
+                    { Icon(Icons.Rounded.Check, null, tint = MaterialTheme.colorScheme.primary) }
+                } else null,
+                shape = shape,
+                onClick = { onUpdateSettings { it.copy(engine = eng) } }
+            )
         }
 
-        Spacer(Modifier.height(6.dp))
+        ExpressiveSectionTitle("URL Mesin Telusur Kustom")
         OutlinedTextField(
             value = customUrl,
             onValueChange = { customUrl = it },
-            label = { Text("URL mesin telusur kustom") },
             placeholder = { Text("https://contoh.id/cari?q=%s") },
             singleLine = true,
             shape = RoundedCornerShape(18.dp),
             modifier = Modifier.fillMaxWidth()
         )
+        Spacer(Modifier.height(10.dp))
         Button(
             onClick = {
                 val u = customUrl.trim()
                 if (!u.startsWith("https://") || !u.contains("%s")) {
-                    onToast("Masukkan URL HTTPS dengan %s sebagai penanda kata kunci.")
+                    onToast("Gunakan URL HTTPS dengan %s sebagai penanda kata kunci.")
                 } else {
                     onUpdateSettings { it.copy(engine = SearchEngine.CUSTOM, customEngineTemplate = u) }
-                    onToast("Mesin telusur kustom diaktifkan")
+                    onToast("Mesin telusur kustom disimpan")
                 }
             },
             shape = RoundedCornerShape(999.dp),
             modifier = Modifier.fillMaxWidth().height(48.dp)
-        ) {
-            Text("Gunakan URL kustom")
-        }
+        ) { Text("Gunakan URL kustom") }
+        Spacer(Modifier.height(24.dp))
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AgentSettingsView(
     settings: BrowserSettings,
@@ -378,11 +459,7 @@ private fun AgentSettingsView(
 ) {
     if (isIncognito) {
         Box(modifier = Modifier.fillMaxSize().padding(28.dp), contentAlignment = Alignment.Center) {
-            Text(
-                "Pengaturan & eksekusi Agentic AI dinonaktifkan pada mode Samaran.",
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            Text("Agentic AI dinonaktifkan pada mode Samaran.", color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         return
     }
@@ -391,139 +468,112 @@ private fun AgentSettingsView(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+            .padding(horizontal = 16.dp, vertical = 8.dp)
     ) {
-        SectionLabel("Mode Autopilot")
-        AutopilotMode.entries.forEach { mode ->
-            val selected = settings.autopilotMode == mode
-            Surface(
-                color = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f) else MaterialTheme.colorScheme.surfaceContainerLow,
-                shape = RoundedCornerShape(22.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .border(
-                        width = if (selected) 2.dp else 1.dp,
-                        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                        shape = RoundedCornerShape(22.dp)
-                    )
-                    .clickable { onUpdateSettings { it.copy(autopilotMode = mode) } }
-            ) {
-                Row(
-                    modifier = Modifier.padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ExpressiveSectionTitle("Mode Autopilot", modifier = Modifier.padding(top = 6.dp))
+        val modes = AutopilotMode.entries
+        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+            modes.forEachIndexed { idx, mode ->
+                SegmentedButton(
+                    selected = settings.autopilotMode == mode,
+                    onClick = { onUpdateSettings { it.copy(autopilotMode = mode) } },
+                    shape = SegmentedButtonDefaults.itemShape(idx, modes.size)
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(mode.label, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                        Text(mode.subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    if (selected) {
-                        Box(
-                            modifier = Modifier.size(26.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(Icons.Rounded.Check, null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(16.dp))
-                        }
-                    }
+                    Text(mode.label, maxLines = 1)
                 }
             }
         }
+        Text(
+            text = settings.autopilotMode.subtitle,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(start = 8.dp, top = 8.dp, end = 8.dp)
+        )
 
-        SectionLabel("Kontrol Eksekusi & Kuis")
-        Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shape = RoundedCornerShape(24.dp)) {
-            Column {
-                SwitchRow("Tampilkan proses AI", "Beralih ke tab yang sedang dibuka agen", settings.watchAgent) { v ->
-                    onUpdateSettings { it.copy(watchAgent = v) }
-                }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-                SwitchRow("Isi jawaban soal di situs", "Deteksi pilihan ganda, custom card, & essay otomatis", settings.autoFillQuiz) { v ->
-                    onUpdateSettings { it.copy(autoFillQuiz = v) }
-                }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-                SwitchRow(
-                    "Kirim / Submit soal otomatis",
-                    "Mati secara default. Aktifkan hanya jika ingin agen menekan tombol Kirim/Selesai.",
-                    settings.autoSubmit
-                ) { v ->
-                    onUpdateSettings { it.copy(autoSubmit = v) }
-                }
+        ExpressiveSectionTitle("Eksekusi & Kuis")
+        ExpressiveGroupedColumn(itemCount = 3) { idx, shape ->
+            when (idx) {
+                0 -> ExpressiveSwitchRow(
+                    title = "Tampilkan proses AI",
+                    subtitle = "Beralih ke tab yang sedang dibuka agen",
+                    icon = Icons.Rounded.Visibility,
+                    checked = settings.watchAgent,
+                    shape = shape
+                ) { v -> onUpdateSettings { it.copy(watchAgent = v) } }
+                1 -> ExpressiveSwitchRow(
+                    title = "Isi jawaban soal di situs",
+                    subtitle = "Mendukung kode, pilihan ganda, Google Forms, & essay",
+                    icon = Icons.Rounded.Checklist,
+                    checked = settings.autoFillQuiz,
+                    shape = shape
+                ) { v -> onUpdateSettings { it.copy(autoFillQuiz = v) } }
+                else -> ExpressiveSwitchRow(
+                    title = "Kirim / Submit otomatis",
+                    subtitle = "Mati secara default demi keamanan",
+                    icon = Icons.Rounded.Send,
+                    checked = settings.autoSubmit,
+                    shape = shape
+                ) { v -> onUpdateSettings { it.copy(autoSubmit = v) } }
             }
         }
 
-        SectionLabel("Kapasitas Multitasking")
-        Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shape = RoundedCornerShape(22.dp)) {
-            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Tab paralel riset AI: ${settings.maxConcurrentAgents} tab", style = MaterialTheme.typography.labelLarge)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(2, 3, 4, 5).forEach { n ->
-                        FilterChip(
-                            selected = settings.maxConcurrentAgents == n,
-                            onClick = { onUpdateSettings { it.copy(maxConcurrentAgents = n) } },
-                            label = { Text("$n") }
-                        )
-                    }
-                }
-                Text("Maksimal langkah autopilot per tugas: ${settings.maxAgentSteps}", style = MaterialTheme.typography.labelLarge)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(8, 15, 20, 30).forEach { n ->
-                        FilterChip(
-                            selected = settings.maxAgentSteps == n,
-                            onClick = { onUpdateSettings { it.copy(maxAgentSteps = n) } },
-                            label = { Text("$n") }
-                        )
-                    }
-                }
+        ExpressiveSectionTitle("Kapasitas Agen")
+        val parallelOpts = listOf(2, 3, 4, 5)
+        Text("Tab riset paralel", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 8.dp, bottom = 6.dp))
+        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+            parallelOpts.forEachIndexed { idx, n ->
+                SegmentedButton(
+                    selected = settings.maxConcurrentAgents == n,
+                    onClick = { onUpdateSettings { it.copy(maxConcurrentAgents = n) } },
+                    shape = SegmentedButtonDefaults.itemShape(idx, parallelOpts.size)
+                ) { Text("$n tab") }
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        val stepOpts = listOf(8, 15, 20, 30)
+        Text("Maksimal langkah autopilot", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 8.dp, bottom = 6.dp))
+        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+            stepOpts.forEachIndexed { idx, n ->
+                SegmentedButton(
+                    selected = settings.maxAgentSteps == n,
+                    onClick = { onUpdateSettings { it.copy(maxAgentSteps = n) } },
+                    shape = SegmentedButtonDefaults.itemShape(idx, stepOpts.size)
+                ) { Text("$n") }
             }
         }
 
-        SectionLabel("Model & API Key")
-        Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shape = RoundedCornerShape(24.dp)) {
-            Column {
-                models.forEach { m ->
-                    val preset = AiProviderPreset.matchEndpoint(m.endpoint)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onEditModel(m) }
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        AiProviderLogo(preset, size = 38.dp)
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(m.name, style = MaterialTheme.typography.titleMedium)
-                            Text("${preset.label} · ${m.model}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        Icon(Icons.Rounded.Edit, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-                }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onEditModel(null) }
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Box(
-                        modifier = Modifier.size(38.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.primaryContainer),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(Icons.Rounded.Add, null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
-                    }
-                    Text("Tambah model AI", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
-                }
+        ExpressiveSectionTitle("Model & API Key")
+        ExpressiveGroupedColumn(itemCount = models.size + 1) { idx, shape ->
+            if (idx < models.size) {
+                val m = models[idx]
+                val preset = AiProviderPreset.matchEndpoint(m.endpoint)
+                ExpressiveSettingRow(
+                    title = m.name,
+                    subtitle = "${preset.label} · ${m.model}",
+                    leadingContent = { AiProviderLogo(preset, size = 32.dp) },
+                    trailingContent = { Icon(Icons.Rounded.Edit, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp)) },
+                    shape = shape,
+                    onClick = { onEditModel(m) }
+                )
+            } else {
+                ExpressiveSettingRow(
+                    title = "Tambah model AI",
+                    subtitle = "Gemini, Groq (cepat), OpenAI, OpenRouter, Mistral",
+                    icon = Icons.Rounded.Add,
+                    shape = shape,
+                    onClick = { onEditModel(null) }
+                )
             }
         }
 
         if (models.isNotEmpty()) {
-            SectionLabel("Penetapan Model per Tugas")
-            listOf(0 to "Autopilot & Navigasi", 1 to "Ringkas & Riset", 2 to "Kerjakan Soal").forEach { (role, label) ->
-                Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shape = RoundedCornerShape(22.dp)) {
-                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(label, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            ExpressiveSectionTitle("Model per Tugas")
+            val roles = listOf(0 to "Autopilot & Navigasi", 1 to "Ringkas & Riset", 2 to "Kerjakan Soal")
+            ExpressiveGroupedColumn(itemCount = roles.size) { idx, shape ->
+                val (role, label) = roles[idx]
+                Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shape = shape, modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(label, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
                         ModelDropdown("Utama", settings.primaryModelFor(role), models) { id ->
                             onUpdateSettings { it.withRoleModel(role, isBackup = false, modelId = id) }
                         }
@@ -534,17 +584,12 @@ private fun AgentSettingsView(
                 }
             }
         }
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(28.dp))
     }
 }
 
 @Composable
-private fun ModelDropdown(
-    label: String,
-    selectedId: String,
-    models: List<ModelConfig>,
-    onSelect: (String) -> Unit
-) {
+private fun ModelDropdown(label: String, selectedId: String, models: List<ModelConfig>, onSelect: (String) -> Unit) {
     var open by remember { mutableStateOf(false) }
     val current = models.firstOrNull { it.id == selectedId }
     Box {
@@ -555,17 +600,14 @@ private fun ModelDropdown(
         ) {
             Row(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("$label: ", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(current?.name ?: "Otomatis / Tidak dipilih", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                Text(current?.name ?: "Otomatis", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
                 Icon(Icons.Rounded.ChevronRight, null, modifier = Modifier.size(18.dp))
             }
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            DropdownMenuItem(text = { Text("Tidak dipilih") }, onClick = { open = false; onSelect("") })
+            DropdownMenuItem(text = { Text("Otomatis / Tidak dipilih") }, onClick = { open = false; onSelect("") })
             models.forEach { m ->
-                DropdownMenuItem(
-                    text = { Text("${m.name} (${m.model})") },
-                    onClick = { open = false; onSelect(m.id) }
-                )
+                DropdownMenuItem(text = { Text("${m.name} (${m.model})") }, onClick = { open = false; onSelect(m.id) })
             }
         }
     }
@@ -590,13 +632,13 @@ private fun ModelEditView(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(16.dp),
+            .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        SectionLabel("Pilih Penyedia AI")
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        ExpressiveSectionTitle("Penyedia AI", modifier = Modifier.padding(top = 4.dp))
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             AiProviderPreset.entries.chunked(2).forEach { pair ->
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                     pair.forEach { p ->
                         val selected = preset == p
                         Surface(
@@ -604,11 +646,6 @@ private fun ModelEditView(
                             shape = RoundedCornerShape(18.dp),
                             modifier = Modifier
                                 .weight(1f)
-                                .border(
-                                    if (selected) 2.dp else 1.dp,
-                                    if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                                    RoundedCornerShape(18.dp)
-                                )
                                 .clickable {
                                     preset = p
                                     if (p != AiProviderPreset.CUSTOM) endpoint = p.endpoint
@@ -616,11 +653,11 @@ private fun ModelEditView(
                                 }
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                AiProviderLogo(p, size = 30.dp)
+                                AiProviderLogo(p, size = 26.dp)
                                 Text(p.id, style = MaterialTheme.typography.labelLarge, maxLines = 1)
                             }
                         }
@@ -629,8 +666,8 @@ private fun ModelEditView(
             }
         }
 
-        OutlinedTextField(value = endpoint, onValueChange = { endpoint = it }, label = { Text("Endpoint Chat Completions HTTPS") }, singleLine = true, shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Nama tampilan") }, placeholder = { Text("Mis. Gemini Flash Cepat") }, singleLine = true, shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(value = endpoint, onValueChange = { endpoint = it }, label = { Text("Endpoint HTTPS") }, singleLine = true, shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Nama tampilan") }, placeholder = { Text("Mis. Groq Llama 70B") }, singleLine = true, shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth())
         OutlinedTextField(value = modelId, onValueChange = { modelId = it }, label = { Text("ID Model") }, placeholder = { Text(preset.modelHint) }, singleLine = true, shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth())
         OutlinedTextField(
             value = apiKey,
@@ -642,8 +679,8 @@ private fun ModelEditView(
             modifier = Modifier.fillMaxWidth()
         )
         Text(
-            "API key dienkripsi menggunakan Android Keystore (AES-256-GCM) dan layar ini terlindungi dari screenshot.",
-            style = MaterialTheme.typography.labelSmall,
+            "API key dienkripsi dengan Android Keystore (AES-256-GCM). Layar ini terlindungi dari tangkapan layar.",
+            style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         Button(
@@ -664,9 +701,11 @@ private fun ModelEditView(
                 Text("Hapus model")
             }
         }
+        Spacer(Modifier.height(24.dp))
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AppearanceSettingsView(
     settings: BrowserSettings,
@@ -676,89 +715,86 @@ private fun AppearanceSettingsView(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+            .padding(horizontal = 16.dp, vertical = 8.dp)
     ) {
-        SectionLabel("Tema Warna")
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-            AppThemeMode.entries.forEach { mode ->
+        ExpressiveSectionTitle("Tema Warna", modifier = Modifier.padding(top = 4.dp))
+        val themes = AppThemeMode.entries
+        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+            themes.forEachIndexed { idx, mode ->
+                SegmentedButton(
+                    selected = settings.theme == mode,
+                    onClick = { onUpdateSettings { it.copy(theme = mode) } },
+                    shape = SegmentedButtonDefaults.itemShape(idx, themes.size)
+                ) { Text(mode.label) }
+            }
+        }
+
+        Spacer(Modifier.height(14.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            themes.forEach { mode ->
                 val selected = settings.theme == mode
                 val cardBg = when (mode) {
-                    AppThemeMode.LIGHT -> Color(0xFFF6F6FB)
-                    AppThemeMode.DARK -> Color(0xFF101120)
-                    AppThemeMode.SYSTEM -> Color(0xFF23253D)
+                    AppThemeMode.LIGHT -> Color(0xFFF5F6FA)
+                    AppThemeMode.DARK -> Color(0xFF0E0F13)
+                    AppThemeMode.SYSTEM -> Color(0xFF20232C)
                 }
-                val barColor = when (mode) {
-                    AppThemeMode.LIGHT -> Color(0xFFDFE1F2)
-                    AppThemeMode.DARK -> Color(0xFF292C49)
-                    AppThemeMode.SYSTEM -> Color(0xFF4F5588)
+                val bar = when (mode) {
+                    AppThemeMode.LIGHT -> Color(0xFFDFE3EE)
+                    AppThemeMode.DARK -> Color(0xFF242832)
+                    AppThemeMode.SYSTEM -> Color(0xFF3E4558)
                 }
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    shape = RoundedCornerShape(22.dp),
+                Box(
                     modifier = Modifier
                         .weight(1f)
-                        .border(
-                            if (selected) 2.2.dp else 1.dp,
-                            if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                            RoundedCornerShape(22.dp)
+                        .height(62.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(cardBg)
+                        .then(
+                            if (selected) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(18.dp))
+                            else Modifier
                         )
                         .clickable { onUpdateSettings { it.copy(theme = mode) } }
+                        .padding(10.dp)
                 ) {
-                    Column(modifier = Modifier.padding(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(68.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(cardBg)
-                                .padding(8.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(10.dp)
-                                    .clip(RoundedCornerShape(99.dp))
-                                    .background(barColor)
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth(0.65f)
-                                    .height(16.dp)
-                                    .align(Alignment.Center)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(barColor)
-                            )
-                        }
-                        Spacer(Modifier.height(8.dp))
-                        Text(mode.label, style = MaterialTheme.typography.labelLarge, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium)
-                    }
+                    Box(modifier = Modifier.fillMaxWidth().height(9.dp).clip(RoundedCornerShape(99.dp)).background(bar))
+                    Box(modifier = Modifier.fillMaxWidth(0.6f).height(14.dp).align(Alignment.BottomStart).clip(RoundedCornerShape(7.dp)).background(bar))
                 }
             }
         }
 
-        Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shape = RoundedCornerShape(24.dp)) {
-            Column {
-                SwitchRow("Warna dinamis (Material You)", "Selaraskan palet dengan wallpaper Pixel/Android 12+", settings.dynamicColor) { v ->
-                    onUpdateSettings { it.copy(dynamicColor = v) }
-                }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-                SwitchRow("Kurangi animasi", "Matikan transisi berputar dan animasi pegas", settings.reduceMotion) { v ->
-                    onUpdateSettings { it.copy(reduceMotion = v) }
-                }
+        Spacer(Modifier.height(16.dp))
+        ExpressiveGroupedColumn(itemCount = 2) { idx, shape ->
+            if (idx == 0) {
+                ExpressiveSwitchRow(
+                    title = "Warna dinamis (Material You)",
+                    subtitle = "Selaraskan palet dengan wallpaper Android 12+",
+                    icon = Icons.Rounded.Palette,
+                    checked = settings.dynamicColor,
+                    shape = shape
+                ) { v -> onUpdateSettings { it.copy(dynamicColor = v) } }
+            } else {
+                ExpressiveSwitchRow(
+                    title = "Kurangi animasi",
+                    subtitle = "Matikan animasi berputar & pegas",
+                    icon = Icons.Rounded.MotionPhotosOff,
+                    checked = settings.reduceMotion,
+                    shape = shape
+                ) { v -> onUpdateSettings { it.copy(reduceMotion = v) } }
             }
         }
 
-        SectionLabel("Ukuran Teks Situs (${settings.textZoom}%)")
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-            listOf(90, 100, 115, 130, 150).forEach { z ->
-                FilterChip(
+        ExpressiveSectionTitle("Ukuran Teks Situs (${settings.textZoom}%)")
+        val zooms = listOf(90, 100, 115, 130, 150)
+        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+            zooms.forEachIndexed { idx, z ->
+                SegmentedButton(
                     selected = settings.textZoom == z,
                     onClick = { onUpdateSettings { it.copy(textZoom = z) } },
-                    label = { Text("$z%") }
-                )
+                    shape = SegmentedButtonDefaults.itemShape(idx, zooms.size)
+                ) { Text("$z%", maxLines = 1) }
             }
         }
+        Spacer(Modifier.height(24.dp))
     }
 }
 
@@ -773,56 +809,59 @@ private fun PrivacySettingsView(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+            .padding(horizontal = 16.dp, vertical = 8.dp)
     ) {
-        SectionLabel("Iklan & Unduhan")
-        Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shape = RoundedCornerShape(24.dp)) {
-            Column {
-                SwitchRow(
-                    "Pemblokir iklan & popup (gaya Brave)",
-                    "Otomatis memblokir iklan, overlay, & tab popup bandel ($blockedAdsCount diblokir)",
-                    settings.adBlockEnabled
+        ExpressiveSectionTitle("Iklan & Unduhan", modifier = Modifier.padding(top = 4.dp))
+        ExpressiveGroupedColumn(itemCount = 2) { idx, shape ->
+            if (idx == 0) {
+                ExpressiveSwitchRow(
+                    title = "Pemblokir iklan & popup",
+                    subtitle = "Otomatis menutup iklan & popup bandel ($blockedAdsCount diblokir)",
+                    icon = Icons.Rounded.Shield,
+                    checked = settings.adBlockEnabled,
+                    shape = shape
                 ) { v -> onUpdateSettings { it.copy(adBlockEnabled = v) } }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-                SwitchRow(
-                    "Konfirmasi sebelum mengunduh",
-                    "Matikan agar file langsung diunduh tanpa dialog izin",
-                    settings.confirmBeforeDownload
+            } else {
+                ExpressiveSwitchRow(
+                    title = "Konfirmasi sebelum mengunduh",
+                    subtitle = "Matikan agar file langsung diunduh tanpa dialog",
+                    icon = Icons.Rounded.Download,
+                    checked = settings.confirmBeforeDownload,
+                    shape = shape
                 ) { v -> onUpdateSettings { it.copy(confirmBeforeDownload = v) } }
             }
         }
-        SectionLabel("Privasi")
-        Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shape = RoundedCornerShape(24.dp)) {
-            Column {
-                SwitchRow("Simpan histori & shortcut otomatis", "Catat situs yang paling sering dikunjungi", settings.saveHistory) { v ->
+
+        ExpressiveSectionTitle("Privasi Penjelajahan")
+        ExpressiveGroupedColumn(itemCount = if (settings.saveHistory) 5 else 4) { idx, shape ->
+            when {
+                idx == 0 -> ExpressiveSwitchRow("Simpan histori & shortcut", "Catat situs paling sering dikunjungi", Icons.Rounded.History, settings.saveHistory, shape) { v ->
                     onUpdateSettings { it.copy(saveHistory = v) }
                 }
-                if (settings.saveHistory) {
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-                    SwitchRow("Pulihkan tab saat aplikasi dibuka", "Membuka kembali URL dan grup tab terakhir", settings.restoreTabs) { v ->
-                        onUpdateSettings { it.copy(restoreTabs = v) }
-                    }
+                settings.saveHistory && idx == 1 -> ExpressiveSwitchRow("Pulihkan tab terakhir", "Buka ulang URL saat aplikasi dimulai", Icons.Rounded.Restore, settings.restoreTabs, shape) { v ->
+                    onUpdateSettings { it.copy(restoreTabs = v) }
                 }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-                SwitchRow("Cookie pihak ketiga", "Diperlukan beberapa situs login & player video", settings.thirdPartyCookies) { v ->
+                (settings.saveHistory && idx == 2) || (!settings.saveHistory && idx == 1) -> ExpressiveSwitchRow("Cookie pihak ketiga", "Diperlukan beberapa situs login & video", Icons.Rounded.Cookie, settings.thirdPartyCookies, shape) { v ->
                     onUpdateSettings { it.copy(thirdPartyCookies = v) }
                 }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-                SwitchRow("JavaScript", "Wajib untuk situs modern dan Agentic AI", settings.javaScriptEnabled) { v ->
+                (settings.saveHistory && idx == 3) || (!settings.saveHistory && idx == 2) -> ExpressiveSwitchRow("JavaScript", "Wajib untuk situs modern & Agentic AI", Icons.Rounded.Code, settings.javaScriptEnabled, shape) { v ->
                     onUpdateSettings { it.copy(javaScriptEnabled = v) }
                 }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-                SwitchRow("Safe Browsing", "Perlindungan terhadap situs berbahaya", settings.safeBrowsing) { v ->
+                else -> ExpressiveSwitchRow("Safe Browsing", "Perlindungan dari situs berbahaya", Icons.Rounded.Shield, settings.safeBrowsing, shape) { v ->
                     onUpdateSettings { it.copy(safeBrowsing = v) }
                 }
             }
         }
-        Button(
-            onClick = onOpenClearData,
-            shape = RoundedCornerShape(999.dp),
-            modifier = Modifier.fillMaxWidth().height(48.dp)
-        ) { Text("Hapus data penjelajahan") }
+
+        ExpressiveSectionTitle("Hapus Data")
+        ExpressiveSettingRow(
+            title = "Hapus data penjelajahan",
+            subtitle = "Histori, cache, cookie, dan hasil chat AI",
+            icon = Icons.Rounded.DeleteSweep,
+            shape = expressiveItemShape(0, 1),
+            onClick = onOpenClearData
+        )
+        Spacer(Modifier.height(28.dp))
     }
 }
 
@@ -838,11 +877,11 @@ private fun ProfileSettingsView(
             Text("Profil lokal tidak tersedia dalam mode Samaran.", color = MaterialTheme.colorScheme.onSurfaceVariant)
             return@Column
         }
-        Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shape = expressiveItemShape(0, 1), modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(profileName.ifBlank { "Profil default perangkat" }, style = MaterialTheme.typography.titleLarge)
                 Text(
-                    "Profil memisahkan histori, bookmark, dan shortcut otomatis secara lokal.",
+                    "Histori, bookmark, dan shortcut otomatis dipisahkan secara lokal per profil.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -864,119 +903,84 @@ private fun AboutSettingsView(
     onOpenDemoQuiz: () -> Unit,
     onOpenUrlExternal: (String) -> Unit
 ) {
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val scope = rememberCoroutineScope()
     var checking by remember { mutableStateOf(false) }
     var statusText by remember { mutableStateOf<String?>(null) }
-    var updateInfo by remember { mutableStateOf<id.browtic.mobile.data.UpdateInfo?>(null) }
+    var updateInfo by remember { mutableStateOf<UpdateInfo?>(null) }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
+        Spacer(Modifier.height(10.dp))
+        BrowticEmblem(size = 76.dp)
         Spacer(Modifier.height(12.dp))
-        BrowticEmblem(size = 80.dp)
-        Text("Browtic 0.4.0", style = MaterialTheme.typography.headlineMedium)
+        Text("Browtic 0.5.0", style = MaterialTheme.typography.headlineMedium)
+        Spacer(Modifier.height(4.dp))
         Text(
-            "Agentic Mobile Browser · Material 3 Expressive · Instant Downloader · Brave-style AdBlocker",
+            "Agentic Mobile Browser · Material 3 Expressive",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(22.dp))
 
-        Button(
-            onClick = {
-                checking = true
-                statusText = null
-                scope.launch {
-                    val res = id.browtic.mobile.data.UpdateChecker.checkLatestRelease("0.4.0")
-                    checking = false
-                    res.onSuccess { info ->
-                        updateInfo = info
-                        statusText = if (info.hasUpdate) {
-                            "Pembaruan tersedia: v${info.latestVersion}"
-                        } else {
-                            "Browtic 0.4.0 sudah versi terbaru!"
+        ExpressiveGroupedColumn(itemCount = 2) { idx, shape ->
+            if (idx == 0) {
+                ExpressiveSettingRow(
+                    title = if (checking) "Memeriksa pembaruan…" else "Periksa pembaruan",
+                    subtitle = statusText ?: "Cek rilis terbaru di GitHub Releases",
+                    icon = Icons.Rounded.SystemUpdate,
+                    shape = shape,
+                    onClick = {
+                        if (checking) return@ExpressiveSettingRow
+                        checking = true
+                        statusText = null
+                        scope.launch {
+                            val res = UpdateChecker.checkLatestRelease("0.5.0")
+                            checking = false
+                            res.onSuccess { info ->
+                                updateInfo = info
+                                statusText = if (info.hasUpdate) "Pembaruan tersedia: v${info.latestVersion}" else "Versi terbaru sudah terpasang"
+                            }.onFailure { err ->
+                                statusText = err.message ?: "Gagal memeriksa pembaruan"
+                            }
                         }
-                    }.onFailure { err ->
-                        statusText = err.message ?: "Gagal memeriksa pembaruan."
                     }
-                }
-            },
-            enabled = !checking,
-            shape = RoundedCornerShape(999.dp),
-            modifier = Modifier.fillMaxWidth().height(48.dp)
-        ) {
-            Text(if (checking) "Memeriksa…" else "Periksa pembaruan")
+                )
+            } else {
+                ExpressiveSettingRow(
+                    title = "Coba dua halaman soal",
+                    subtitle = "Demo lokal tanpa API key",
+                    icon = Icons.Rounded.Checklist,
+                    shape = shape,
+                    onClick = onOpenDemoQuiz
+                )
+            }
         }
 
-        if (statusText != null) {
+        updateInfo?.takeIf { it.hasUpdate }?.let { info ->
+            Spacer(Modifier.height(14.dp))
             Surface(
-                color = if (updateInfo?.hasUpdate == true) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
-                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.primaryContainer,
+                shape = RoundedCornerShape(24.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(statusText!!, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    updateInfo?.takeIf { it.hasUpdate }?.let { info ->
-                        if (info.releaseNotes.isNotBlank()) {
-                            Text(info.releaseNotes.take(280), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        Button(
-                            onClick = { onOpenUrlExternal(info.releaseUrl) },
-                            shape = RoundedCornerShape(999.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text("Buka GitHub Release v${info.latestVersion}")
-                        }
+                Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Tersedia Browtic v${info.latestVersion}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    if (info.releaseNotes.isNotBlank()) {
+                        Text(info.releaseNotes.take(280), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
                     }
+                    Button(
+                        onClick = { onOpenUrlExternal(info.releaseUrl) },
+                        shape = RoundedCornerShape(999.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Unduh di GitHub Release") }
                 }
             }
         }
-
-        Surface(
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-            shape = RoundedCornerShape(22.dp),
-            modifier = Modifier.fillMaxWidth().clickable(onClick = onOpenDemoQuiz)
-        ) {
-            Row(modifier = Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Icon(Icons.Rounded.Checklist, null, tint = MaterialTheme.colorScheme.primary)
-                Column {
-                    Text("Coba dua halaman soal", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    Text("Demo lokal tanpa API key", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun SectionLabel(text: String) {
-    Text(
-        text = text,
-        style = MaterialTheme.typography.labelLarge,
-        color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(start = 6.dp, top = 6.dp)
-    )
-}
-
-@Composable
-private fun SwitchRow(title: String, subtitle: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable { onChange(!checked) }
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleMedium)
-            Text(subtitle, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        Switch(checked = checked, onCheckedChange = onChange)
+        Spacer(Modifier.height(28.dp))
     }
 }

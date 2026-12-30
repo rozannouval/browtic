@@ -157,4 +157,62 @@ object AgentActionParser {
         "CONFIRM" -> false
         else -> isClear // AUTO
     }
+
+    /** Strips #fragment and trailing slash and sorts query parameters so duplicate quiz URLs are caught. */
+    fun normalizeQuizUrl(rawUrl: String): String {
+        val noFrag = rawUrl.substringBefore('#').trim()
+        val base = noFrag.substringBefore('?').trimEnd('/')
+        val query = noFrag.substringAfter('?', "")
+        if (query.isEmpty()) return base
+        val sorted = query.split('&').filter { it.isNotBlank() }.sorted().joinToString("&")
+        return "$base?$sorted"
+    }
+
+    /** Deterministic fingerprint of a page's question prompts so a quiz NEVER loops back to Question 1. */
+    fun computePageFingerprint(prompts: List<String>): String {
+        if (prompts.isEmpty()) return ""
+        val joined = prompts.joinToString("|") { p ->
+            p.lowercase(Locale.ROOT).replace(Regex("\\s+"), " ").trim().take(120)
+        }
+        val bytes = java.security.MessageDigest.getInstance("SHA-256").digest(joined.toByteArray(Charsets.UTF_8))
+        return bytes.take(10).joinToString("") { "%02x".format(it) }
+    }
+
+    /**
+     * Parses quiz answers JSON robustly — supports fenced JSON, Trace-Before-Answer objects,
+     * and salvages individual answer objects if a long response gets truncated near the end.
+     */
+    fun parseQuizAnswers(raw: String): JSONArray {
+        extractJsonObject(raw)?.optJSONArray("answers")?.let { return it }
+        val start = raw.indexOf("\"answers\"")
+        if (start >= 0) {
+            val arrStart = raw.indexOf('[', start)
+            if (arrStart >= 0) {
+                val salvaged = JSONArray()
+                var depth = 0
+                var objStart = -1
+                var inStr = false
+                var esc = false
+                for (i in arrStart until raw.length) {
+                    val ch = raw[i]
+                    if (esc) { esc = false; continue }
+                    if (ch == '\\' && inStr) { esc = true; continue }
+                    if (ch == '"') { inStr = !inStr; continue }
+                    if (inStr) continue
+                    if (ch == '{') {
+                        if (depth == 0) objStart = i
+                        depth++
+                    } else if (ch == '}' && depth > 0) {
+                        depth--
+                        if (depth == 0 && objStart >= 0) {
+                            runCatching { salvaged.put(JSONObject(raw.substring(objStart, i + 1))) }
+                            objStart = -1
+                        }
+                    }
+                }
+                if (salvaged.length() > 0) return salvaged
+            }
+        }
+        return JSONArray()
+    }
 }

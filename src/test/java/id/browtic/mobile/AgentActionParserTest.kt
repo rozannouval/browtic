@@ -74,4 +74,33 @@ class AgentActionParserTest {
         assertFalse(AgentActionParser.shouldExecuteImmediately("AUTO", isClear = false))
         assertNotNull(AgentActionParser.parseAction("""{"action":"done","summary":"Selesai"}"""))
     }
+
+    @Test
+    fun normalizesUrlsAndComputesStableFingerprints() {
+        assertEquals(
+            AgentActionParser.normalizeQuizUrl("https://quiz.example.com/start/?b=2&a=1#top"),
+            AgentActionParser.normalizeQuizUrl("https://quiz.example.com/start?a=1&b=2#bottom")
+        )
+        val fp1 = AgentActionParser.computePageFingerprint(listOf("1. What is  2+2?", "2. Print('hi')"))
+        val fp2 = AgentActionParser.computePageFingerprint(listOf("1. what is 2+2?", "2. print('hi')"))
+        assertEquals(fp1, fp2)
+        assertTrue(fp1.isNotEmpty())
+    }
+
+    @Test
+    fun parsesTraceBeforeAnswerAndSalvagesTruncatedQuizJson() {
+        val fenced = """
+            ```json
+            {"answers":[{"id":1,"trace":"f(4)=4*3*2*1=24 -> opsi 2","choices":[2],"text":"","skip":false}]}
+            ```
+        """.trimIndent()
+        val parsed = AgentActionParser.parseQuizAnswers(fenced)
+        assertEquals(1, parsed.length())
+        assertEquals(2, parsed.getJSONObject(0).getJSONArray("choices").getInt(0))
+
+        val truncated = """{"answers":[{"id":1,"trace":"x=\"ok\"","choices":[3],"text":""},{"id":2,"trace":"cut off mid"""
+        val salvaged = AgentActionParser.parseQuizAnswers(truncated)
+        assertEquals(1, salvaged.length())
+        assertEquals(3, salvaged.getJSONObject(0).getJSONArray("choices").getInt(0))
+    }
 }

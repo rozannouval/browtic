@@ -1,19 +1,23 @@
-# Browtic 0.4.0
+# Browtic 0.5.0
 
 ![Browtic Icon](docs/assets/browtic-icon-v0.3.png)
 
-Browser **Agentic AI** Android modern berbasis **Native Kotlin + Jetpack Compose Material 3 Expressive** dan **Kotlin Coroutines**. Memerlukan Android 9+ dan Android System WebView mutakhir.
+Browser **Agentic AI** Android modern berbasis **Native Kotlin + Jetpack Compose Material 3 Expressive** (gaya Google Pixel Android 16/17) dan **Kotlin Coroutines**. Memerlukan Android 9+ dan Android System WebView mutakhir.
 
-## Pembaruan Besar v0.4.0
+## Pembaruan Besar v0.5.0
 
-- **Chrome-Style Dropdown Menu (`⋮`) & Cari di Halaman:** Menu kini muncul sebagai *dropdown* ringkas tepat di bawah ikon `⋮` seperti Chrome, lengkap dengan fitur **Cari di halaman** (*Find in Page*) inline bar (`▲ / ▼ / ×`).
-- **Instant Native Streaming Downloader:** Mengganti `DownloadManager` sistem yang kerap tersangkut di *"Menunggu..."* dengan engine streaming HTTP native + `MediaStore.Downloads`, lengkap dengan kecepatan download real-time, persentase, dan opsi **Konfirmasi sebelum mengunduh** (ON/OFF) di Setelan.
-- **Kompatibilitas Penuh Google Forms & Web Modern:** Parsing URL fleksibel (`android.net.Uri`), Chrome-compatible User-Agent, dan dukungan cookie/popup login Google agar Google Forms terbuka mulus seperti di Chrome.
-- **Notifikasi Latar Belakang (`BrowticForegroundService`):** Notifikasi progres langsung untuk unduhan aktif dan tugas AI yang berjalan di latar belakang, lengkap dengan tombol **Hentikan** untuk agen AI.
-- **Pemblokir Iklan & Popup 3-Lapis (Gaya Brave):** Filter jaringan 120+ domain iklan/popunder, perisai `onCreateWindow` terhadap iklan *fake-close* yang membuka tab baru, dan pembersih DOM otomatis (*overlay/scroll-lock*).
-- **AI Lebih Cepat & Pemindai Soal 50+ Nomor:** Waktu tunggu DOM dipangkas drastis, pemindaian **Google Forms (`listitem > radiogroup`)** diperbaiki, dan soal banyak (50–120 soal) diproses dalam **batch 8 soal** agar akurat dan terisi langsung secara bertahap sambil **mengikuti bahasa prompt pengguna**.
-- **Chat Bubble ala Gemini (`Chat & Hasil AI`):** Semua prompt dan jawaban AI kini tampil sebagai gelembung chat interaktif lengkap dengan kolom balas lanjutan, sumber klikable, dan tombol salin.
-- **Tampilan Anti-AI-Slop & Check Update GitHub Releases:** UI disederhanakan menjadi lebih tenang, rapi, dan responsif ala Pixel/Chrome, plus tombol **Periksa pembaruan** di **Setelan → Tentang Browtic**.
+- **Zero-Loop Parallel Coding Quiz Engine:**
+  - Memperbaiki bug **looping tak berujung** setelah seluruh soal selesai dengan *page-question fingerprinting* (`seenFingerprints`), normalisasi URL, deteksi `answered`, dan pengabaian tombol *Next/Berikutnya* yang `disabled`.
+  - Memperbaiki bug **soal koding salah**: blok `<pre><code>` di bawah heading `<h3>` / `.M7eMe` kini **tidak lagi terbuang** dan indentasi/baris baru Python, JS, Java, C++, SQL dipertahankan utuh!
+  - Menggunakan strategi **Trace-Before-Answer Chain-of-Thought** (`trace` sebelum `choices`/`text`) sehingga model cepat seperti **Gemini 3.1 Flash Lite** jauh lebih akurat saat menelusuri kode.
+  - Batch paralel (**`Semaphore(3)`**) — hingga 3 batch soal dikerjakan serentak dan langsung diisikan ke halaman begitu selesai.
+- **3-Mode Collapsible Agent HUD:** Kartu status AI kini bisa tetap **Diperluas**, **Diperkecil menjadi ikon bulat melayang** dengan border gradien Gemini berputar (ketuk untuk perluas, tahan untuk sembunyikan), atau **Disembunyikan penuh** sehingga hanya border berputar pada ikon Tabs navbar yang tampak berjalan.
+- **Balas Langsung ke AI Saat Dijeda/Bingung:** Saat AI berhenti (misal meminta URL LMS atau login), tersedia **kolom input balasan langsung di kartu HUD** (contoh: *"buka https://lms... masukkan username ini dan pw ini"*). AI otomatis melanjutkan dan memproses arahan Anda di halaman!
+- **Redesign Total Pixel Android 16/17 Material 3 Expressive (Anti-AI-Slop):**
+  - Menghapus seluruh kotak warna-warni di belakang ikon (*bare monochrome 24dp icons*).
+  - **Connected Segmented Card Groups** khas Pixel (sudut luar `24dp`, sudut dalam `6dp`, celah `2dp`).
+  - **Collapsing `LargeTopAppBar`**, **`ExpressiveSwitch`** berikon centang/silang di dalam *thumb*, dan **`SingleChoiceSegmentedButtonRow`** untuk Autopilot, Tema, Kapasitas Agen, dan Ukuran Teks.
+  - Check Update GitHub Releases diperbarui ke **v0.5.0**.
 
 ## Pengujian & Build
 

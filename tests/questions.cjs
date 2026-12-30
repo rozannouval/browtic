@@ -91,7 +91,43 @@ const fs = require('fs');
     assert.equal(await page.locator('input[name="q1"]').last().isChecked(), true);
     assert.equal(await page.locator('#t50').inputValue(), 'Jawab 50');
 
-    console.log('PASS questions.cjs: demo, Google Forms nested radiogroup, 50/50 mixed quiz detection & fill!');
+    // 4. Coding quiz regression: sibling <pre><code> MUST NOT be dropped, indentation preserved,
+    //    answered questions flagged, and disabled "Berikutnya" button ignored (zero-loop guard)!
+    await page.setContent(`
+      <main>
+        <div class="question">
+          <h3>Soal 1</h3>
+          <p>Apa output kode Python berikut?</p>
+          <pre><code>def f(n):
+    if n &lt;= 1:
+        return 1
+    return n * f(n - 1)
+print(f(4))</code></pre>
+          <label><input type="radio" name="py1"> 12</label>
+          <label><input type="radio" name="py1"> 24</label>
+          <label><input type="radio" name="py1"> 16</label>
+          <label><input type="radio" name="py1"> 6</label>
+        </div>
+        <div class="question">
+          <h3>Soal 2</h3>
+          <p>Sudah dijawab</p>
+          <label><input type="radio" name="done2" checked> A</label>
+          <label><input type="radio" name="done2"> B</label>
+        </div>
+        <button disabled>Berikutnya</button>
+        <button aria-disabled="true" class="disabled">Next</button>
+      </main>
+    `);
+    const codeScan = await callDom('scan_questions');
+    assert.equal(codeScan.qs.length, 2);
+    assert.equal(codeScan.qs[0].hasCode, true, 'Must detect coding question');
+    assert(codeScan.qs[0].question.includes('Apa output kode Python'), 'Must keep prompt prose');
+    assert(codeScan.qs[0].question.includes('    if n <= 1:\n        return 1'), 'MUST preserve Python indentation & newlines inside <pre><code>!');
+    assert.equal(codeScan.qs[0].answered, false);
+    assert.equal(codeScan.qs[1].answered, true, 'Must flag already-answered question');
+    assert.equal(codeScan.hasNextButton, false, 'Disabled Next/Berikutnya buttons MUST NOT trigger loop!');
+
+    console.log('PASS questions.cjs: demo, Google Forms, 50/50 mixed quiz, coding <pre><code> preservation, answered flag & disabled-next guard!');
   } finally {
     await browser.close();
   }

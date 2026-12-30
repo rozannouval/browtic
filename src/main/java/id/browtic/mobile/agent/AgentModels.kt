@@ -12,6 +12,8 @@ enum class AgentTaskKind(val label: String) {
 
 enum class ChatRole { USER, ASSISTANT }
 
+enum class AgentHudMode { EXPANDED, MINIMIZED_ORB, HIDDEN }
+
 data class AiChatMessage(
     val id: String = UUID.randomUUID().toString(),
     val role: ChatRole,
@@ -58,6 +60,7 @@ data class PendingAutopilotApproval(
 
 data class AgentUiState(
     val sessions: Map<Int, TabAgentSessionState> = emptyMap(),
+    val hudMode: AgentHudMode = AgentHudMode.EXPANDED,
     val chatMessages: List<AiChatMessage> = emptyList(),
     val reports: List<AgentReport> = emptyList(),
     val detectedLanguageHint: String = "Indonesia",

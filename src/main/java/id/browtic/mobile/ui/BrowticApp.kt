@@ -42,6 +42,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import id.browtic.mobile.agent.AgentHudMode
 import id.browtic.mobile.agent.AgentOrchestrator
 import id.browtic.mobile.browser.BrowserController
 import id.browtic.mobile.data.AutopilotMode
@@ -297,8 +298,11 @@ fun BrowticApp(
 
                     AgentHudOverlay(
                         session = currentSession,
+                        hudMode = agentState.hudMode,
                         reduceMotion = browserState.settings.reduceMotion,
+                        onSetHudMode = { agent.setHudMode(it) },
                         onTogglePause = { agent.togglePause(activeTab.id) },
+                        onSendReply = { reply -> agent.resumeWithUserReply(activeTab.id, reply) },
                         onStop = { agent.stopTab(activeTab.id) },
                         modifier = Modifier.align(Alignment.BottomCenter)
                     )
@@ -329,7 +333,13 @@ fun BrowticApp(
                         activeTabId = activeTab.id,
                         isIncognito = browserState.isIncognito,
                         reduceMotion = browserState.settings.reduceMotion,
-                        onSelectTab = { id -> browser.selectTab(id); overlay = AppOverlay.None },
+                        onSelectTab = { id ->
+                            browser.selectTab(id)
+                            if (agentState.sessions.containsKey(id) && agentState.hudMode == AgentHudMode.HIDDEN) {
+                                agent.setHudMode(AgentHudMode.EXPANDED)
+                            }
+                            overlay = AppOverlay.None
+                        },
                         onCloseTab = { id -> browser.closeTab(id, onAllClosedIncognito = onExitApp) },
                         onNewTab = { browser.addTab("", select = true); overlay = AppOverlay.None },
                         onSwitchNormal = { if (browserState.isIncognito) onOpenNormal() },

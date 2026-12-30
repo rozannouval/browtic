@@ -113,7 +113,7 @@
     return { removed };
   }
 
-  function detectBlocker(mode) {
+  function detectBlocker(mode, allowLogin) {
     const captchaSelectors = [
       'iframe[src*="captcha" i]',
       'iframe[src*="recaptcha" i]',
@@ -163,8 +163,8 @@
       }
     }
 
-    // Only treat as login wall on short dedicated login pages (never on Google Forms / articles)
-    if (!/docs\.google\.com\/forms/i.test(location.href)) {
+    // Only treat as login wall on short dedicated login pages (never on Google Forms / articles / when user gave login reply)
+    if (!allowLogin && !/docs\.google\.com\/forms/i.test(location.href)) {
       const pwInputs = deepQueryAll('input[type="password"]').filter((el) => {
         if (!isLayoutVisible(el)) return false;
         const r = el.getBoundingClientRect();
@@ -334,9 +334,10 @@
 
   const DOWNLOAD_HINT_RE = /\.(mp4|mkv|avi|webm|zip|rar|7z|pdf|apk|exe|dmg|iso|mp3|flac|docx?|xlsx?|pptx?)(\?|$|#)|download|unduh|pixeldrain|mega\.nz|gofile|mediafire|drive\.google|krakenfiles|acefile|desudrive|mirror|batch|1080p|720p|480p|360p/i;
 
-  function observeDom() {
+  function observeDom(p) {
+    const opts = p || {};
     cleanAds();
-    const blocker = detectBlocker('observe');
+    const blocker = detectBlocker('observe', !!opts.allowLogin);
     deepQueryAll('[data-browtic-id]').forEach((el) => el.removeAttribute('data-browtic-id'));
 
     const interactiveSel = 'a[href], button, input:not([type="hidden"]), textarea, select, [role="button"], [role="link"], [role="tab"], [role="menuitem"], [role="option"], [role="radio"], [role="checkbox"], [contenteditable="true"], [onclick]';
@@ -349,7 +350,7 @@
 
     const inView = raw.filter(isInViewport);
     const outView = raw.filter((el) => !isInViewport(el));
-    const ordered = inView.concat(outView).slice(0, 75);
+    const ordered = inView.concat(outView).slice(0, 65);
 
     const elements = [];
     const downloadLinks = [];
@@ -388,7 +389,7 @@
       scrollHeight: Math.round(document.documentElement.scrollHeight || 0),
       viewportHeight: Math.round(window.innerHeight || 0),
       blocker,
-      text: clean(document.body ? document.body.innerText : '').slice(0, 2200),
+      text: clean(document.body ? document.body.innerText : '').slice(0, 1400),
       elements,
       downloadLinks: downloadLinks.slice(0, 20)
     };
@@ -453,27 +454,76 @@
 
   // ---------- UNIVERSAL 50+ QUESTION QUIZ / GOOGLE FORMS DETECTOR ----------
 
-  function extractTextWithMedia(root) {
-    if (!root) return { text: '', hasMedia: false };
+  const CODE_SYNTAX_RE = /\b(def |function |public static|private |class |#include|console\.log|System\.out|SELECT .+ FROM|int main|printf\(|for\s*\(|while\s*\(|return |import |const |let |var )\b/;
+
+  function extractTextWithCode(root) {
+    if (!root) return { text: '', hasMedia: false, hasCode: false };
     let hasMedia = false;
+    let hasCode = false;
+    const codeBlocks = [];
     const clone = root.cloneNode(true);
     clone.querySelectorAll('script, style, noscript, [hidden], .feedback, .accesshide, .sr-only').forEach((n) => n.remove());
+
+    // Preserve <pre> and multi-line <code> / highlighter blocks verbatim with indentation & newlines!
+    const preNodes = Array.from(clone.querySelectorAll('pre, .hljs, .prism, .code-block, .highlight'));
+    preNodes.forEach((pre) => {
+      if (!clone.contains(pre)) return;
+      // Avoid double-capturing nested pre/code highlighter containers
+      if (pre.parentElement && pre.parentElement.closest('pre, .hljs, .prism, .code-block, .highlight')) return;
+      const rawCode = String(pre.textContent || '').replace(/\r\n/g, '\n').replace(/^\n+|\n+$/g, '');
+      if (rawCode.trim().length > 0) {
+        hasCode = true;
+        const token = `__BROWTIC_CODE_${codeBlocks.length}__`;
+        codeBlocks.push('\n```\n' + rawCode + '\n```\n');
+        const holder = document.createTextNode(' ' + token + ' ');
+        pre.replaceWith(holder);
+      }
+    });
+
+    // Preserve inline <code> tags clearly
+    clone.querySelectorAll('code').forEach((c) => {
+      const raw = String(c.textContent || '').replace(/\r\n/g, '\n');
+      if (raw.includes('\n')) {
+        hasCode = true;
+        const token = `__BROWTIC_CODE_${codeBlocks.length}__`;
+        codeBlocks.push('\n```\n' + raw.replace(/^\n+|\n+$/g, '') + '\n```\n');
+        c.replaceWith(document.createTextNode(' ' + token + ' '));
+      } else if (raw.trim().length > 0) {
+        hasCode = true;
+        c.replaceWith(document.createTextNode(' `' + raw.trim() + '` '));
+      }
+    });
+
     clone.querySelectorAll('.katex, mjx-container, .MathJax, math').forEach((m) => {
       hasMedia = true;
       const ann = m.querySelector('annotation');
       const alt = ann ? ann.textContent : (m.getAttribute('aria-label') || m.textContent);
-      const span = document.createElement('span');
-      span.textContent = ' ' + clean(alt) + ' ';
-      m.replaceWith(span);
+      m.replaceWith(document.createTextNode(' ' + clean(alt) + ' '));
     });
     clone.querySelectorAll('img').forEach((img) => {
       hasMedia = true;
       const alt = clean(img.getAttribute('alt') || '');
-      const span = document.createElement('span');
-      span.textContent = alt ? ` [Gambar: ${alt}] ` : ' [Gambar] ';
-      img.replaceWith(span);
+      img.replaceWith(document.createTextNode(alt ? ` [Gambar: ${alt}] ` : ' [Gambar] '));
     });
-    return { text: clean(clone.textContent), hasMedia };
+
+    // Preserve paragraph breaks roughly when joining non-code text
+    clone.querySelectorAll('br, p, div, h1, h2, h3, h4, li').forEach((el) => {
+      if (el.tagName === 'BR') el.replaceWith(document.createTextNode(' '));
+      else el.appendChild(document.createTextNode(' '));
+    });
+
+    let text = clean(clone.textContent);
+    if (CODE_SYNTAX_RE.test(text)) hasCode = true;
+    codeBlocks.forEach((snippet, idx) => {
+      text = text.replace(`__BROWTIC_CODE_${idx}__`, snippet);
+    });
+    text = text.trim();
+    return { text, hasMedia, hasCode };
+  }
+
+  function extractTextWithMedia(root) {
+    const info = extractTextWithCode(root);
+    return { text: info.text, hasMedia: info.hasMedia };
   }
 
   function getOptionLabel(input) {
@@ -511,20 +561,27 @@
   }
 
   function extractQuestionPrompt(block, optionEls) {
-    // Priority 1: Explicit heading / legend / Google Forms prompt element
-    const heading = block.querySelector('.M7eMe, [role="heading"], legend, .qtext, .question-text, .question-title, .soal-text, h1, h2, h3, h4');
-    if (heading) {
-      const info = extractTextWithMedia(heading);
-      if (info.text.length >= 2) return info;
-    }
-    // Priority 2: Clone block and strip controls/options
+    // ALWAYS extract the FULL non-option body of the question block so sibling <pre><code> blocks
+    // below <h3> / .M7eMe headings are NEVER dropped!
     const clone = block.cloneNode(true);
-    const optTexts = new Set(optionEls.map((o) => clean(o.innerText || o.getAttribute('aria-label') || '')).filter(Boolean));
-    clone.querySelectorAll('script, style, input, textarea, select, button, [role="radiogroup"], [role="radio"], [role="checkbox"], [role="option"], [hidden], .feedback, .accesshide, .sr-only').forEach((n) => n.remove());
-    clone.querySelectorAll('label, li, span, div').forEach((el) => {
+    const optTexts = new Set(optionEls.map((o) => clean(o.innerText || o.getAttribute('aria-label') || '')).filter((t) => t.length > 0 && t.length < 220));
+    clone.querySelectorAll('script, style, input, textarea, select, button, [role="radiogroup"], [role="radio"], [role="checkbox"], [role="option"], [hidden], .feedback, .accesshide, .sr-only, .CodeMirror, .monaco-editor, .ace_editor').forEach((n) => n.remove());
+    clone.querySelectorAll('label, li, [class*="option" i], [class*="choice" i], [class*="pilihan" i]').forEach((el) => {
+      if (el.querySelector('pre, code')) return;
+      const t = clean(el.textContent);
+      if (optTexts.has(t)) el.remove();
+    });
+    // Remove leaf duplicate option text nodes without ever touching <pre>/<code>
+    clone.querySelectorAll('span, div').forEach((el) => {
+      if (el.children.length > 0 || el.closest('pre, code')) return;
       if (optTexts.has(clean(el.textContent))) el.remove();
     });
-    return extractTextWithMedia(clone);
+    const info = extractTextWithCode(clone);
+    if (info.text.length >= 2) return info;
+
+    const heading = block.querySelector('.M7eMe, [role="heading"], legend, .qtext, .question-text, .question-title, .soal-text, h1, h2, h3, h4');
+    if (heading) return extractTextWithCode(heading);
+    return info;
   }
 
   function findSubmitButton() {
@@ -647,7 +704,8 @@
       let type = 'review';
       let options = [];
       let optionEls = [];
-      let promptInfo = { text: '', hasMedia: false };
+      let promptInfo = { text: '', hasMedia: false, hasCode: false };
+      let answered = false;
 
       const nativeRadios = nativeInputs.filter((f) => f.type === 'radio');
       const nativeChecks = nativeInputs.filter((f) => f.type === 'checkbox');
@@ -655,19 +713,19 @@
       const nativeText = nativeInputs.find((f) => f.tagName === 'TEXTAREA' || f.isContentEditable || ['text', 'number', 'email', ''].includes(f.type));
 
       if (nativeRadios.length >= 2) {
-        // Handles mixed blocks (e.g. radio group + optional "Other" text input) gracefully!
         type = 'radio';
         optionEls = nativeRadios;
+        answered = nativeRadios.some((f) => !!f.checked);
         options = nativeRadios.map((f, oi) => {
           f.setAttribute('data-browtic-opt', `${qId}-${oi + 1}`);
           return getOptionLabel(f);
         });
         promptInfo = extractQuestionPrompt(block, nativeRadios.map((f) => f.closest('label') || f));
       } else if (ariaOptions.length >= 2) {
-        // Handles Google Forms & custom React/ARIA radio/checkbox cards!
         const isMulti = ariaOptions.some((o) => o.getAttribute('role') === 'checkbox');
         type = isMulti ? 'custom_multi' : 'custom_radio';
         optionEls = ariaOptions;
+        answered = ariaOptions.some((o) => o.getAttribute('aria-checked') === 'true' || o.getAttribute('aria-selected') === 'true');
         options = ariaOptions.map((o, oi) => {
           o.setAttribute('data-browtic-opt', `${qId}-${oi + 1}`);
           return getOptionLabel(o) || `Pilihan ${oi + 1}`;
@@ -676,6 +734,7 @@
       } else if (nativeChecks.length >= 2) {
         type = 'multi';
         optionEls = nativeChecks;
+        answered = nativeChecks.some((f) => !!f.checked);
         options = nativeChecks.map((f, oi) => {
           f.setAttribute('data-browtic-opt', `${qId}-${oi + 1}`);
           return getOptionLabel(f);
@@ -684,12 +743,15 @@
       } else if (nativeSelect) {
         type = 'select';
         optionEls = [nativeSelect];
+        answered = nativeSelect.selectedIndex > 0 && !!nativeSelect.value;
         nativeSelect.setAttribute('data-browtic-opt', `${qId}-1`);
         options = Array.from(nativeSelect.options).map((o) => clean(o.text));
         promptInfo = extractQuestionPrompt(block, [nativeSelect]);
       } else if (nativeText) {
         type = 'text';
         optionEls = [nativeText];
+        const curVal = nativeText.isContentEditable ? clean(nativeText.innerText) : clean(nativeText.value);
+        answered = curVal.length > 0;
         nativeText.setAttribute('data-browtic-opt', `${qId}-1`);
         promptInfo = extractQuestionPrompt(block, [nativeText]);
       } else {
@@ -697,6 +759,7 @@
         if (cards.length >= 2) {
           type = 'custom_radio';
           optionEls = cards;
+          answered = cards.some((c) => c.getAttribute('aria-checked') === 'true' || c.getAttribute('aria-selected') === 'true');
           options = cards.map((c, oi) => {
             c.setAttribute('data-browtic-opt', `${qId}-${oi + 1}`);
             return clean(c.innerText || c.getAttribute('aria-label') || `Pilihan ${oi + 1}`);
@@ -707,12 +770,15 @@
 
       if (!promptInfo.text || promptInfo.text.length < 2 || type === 'review') return;
       block.setAttribute('data-browtic-q', String(qId));
+      const maxLen = promptInfo.hasCode ? 2200 : 900;
       qs.push({
         id: qId,
-        question: promptInfo.text.slice(0, 650),
+        question: promptInfo.text.slice(0, maxLen),
         type,
-        options: options.map((o) => o.slice(0, 180)),
-        hasMedia: promptInfo.hasMedia
+        options: options.map((o) => o.slice(0, 220)),
+        hasMedia: promptInfo.hasMedia,
+        hasCode: !!promptInfo.hasCode,
+        answered
       });
     });
 
@@ -739,14 +805,21 @@
     }
 
     const nextBtn = Array.from(document.querySelectorAll('button, a, input[type="button"], [role="button"]')).filter(isLayoutVisible).find((el) => {
+      if (el.disabled || el.getAttribute('aria-disabled') === 'true') return false;
+      if (el.classList && (el.classList.contains('disabled') || el.classList.contains('inactive'))) return false;
       const txt = safeLower(el.innerText || el.value || el.getAttribute('aria-label') || '');
-      return /\b(next|berikutnya|selanjutnya|soal berikut)\b/i.test(txt) && !/submit|kirim|selesai|finish/i.test(txt);
+      return /\b(next|berikutnya|selanjutnya|soal berikut)\b/i.test(txt) &&
+        !/submit|kirim|selesai|finish|prev|sebelumnya|kembali|back/i.test(txt);
     });
     if (nextBtn) nextBtn.setAttribute('data-browtic-next', '1');
 
+    // Strip URL fragments so ?page=1#top and ?page=1 are never treated as different pages
+    const cleanLinks = links.map((l) => l.split('#')[0]);
+    const uniqueLinks = [...new Set(cleanLinks)];
+
     return {
       qs,
-      links: links.slice(0, 30),
+      links: uniqueLinks.slice(0, 30),
       hasNextButton: !!nextBtn,
       hasSubmitButton: !!findSubmitButton(),
       url: location.href,
@@ -857,7 +930,7 @@
   switch (action) {
     case 'clean_ads': return cleanAds();
     case 'extract': return extractArticle();
-    case 'observe': return observeDom();
+    case 'observe': return observeDom(payload || {});
     case 'act': return performAct(payload || {});
     case 'scan_questions': return scanQuestions();
     case 'fill_questions': return fillQuestions(payload || {});
