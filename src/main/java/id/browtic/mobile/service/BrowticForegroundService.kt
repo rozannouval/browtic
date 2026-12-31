@@ -41,33 +41,37 @@ class BrowticForegroundService : Service() {
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
             } else 0
             ServiceCompat.startForeground(this, NOTIF_ID, notif, fgsType)
+            startPending = false
             isServiceRunning = true
         }.onFailure {
+            startPending = false
             isServiceRunning = false
             runCatching {
                 getSystemService(NotificationManager::class.java)?.notify(NOTIF_ID, notif)
             }
         }
 
-        when (action) {
+        val shouldStopNow = when (action) {
             ACTION_STOP_AI -> {
                 runCatching { onStopAiRequested?.invoke() }
-                if (!downloadActive) {
-                    isServiceRunning = false
-                    runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
-                    stopSelf()
-                }
+                !downloadActive
             }
-            ACTION_STOP_SERVICE -> {
-                isServiceRunning = false
-                runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
-                stopSelf()
-            }
+            ACTION_STOP_SERVICE -> true
+            else -> pendingStop || (!aiActive && !downloadActive)
+        }
+        if (shouldStopNow) {
+            pendingStop = false
+            startPending = false
+            isServiceRunning = false
+            runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+            stopSelf()
         }
         return START_NOT_STICKY
     }
 
     override fun onDestroy() {
+        startPending = false
+        pendingStop = false
         isServiceRunning = false
         super.onDestroy()
     }
@@ -92,6 +96,10 @@ class BrowticForegroundService : Service() {
 
         @Volatile
         private var isServiceRunning = false
+        @Volatile
+        private var startPending = false
+        @Volatile
+        private var pendingStop = false
         @Volatile
         private var aiActive = false
         @Volatile
@@ -196,8 +204,9 @@ class BrowticForegroundService : Service() {
         ) {
             ensureChannels(context)
             val appCtx = context.applicationContext
-            // If service is already active, update notification directly without re-entering startForegroundService()
-            if (isServiceRunning) {
+            // If service is already active or starting, update notification directly without duplicate startForegroundService()
+            pendingStop = false
+            if (isServiceRunning || startPending) {
                 runCatching {
                     val notif = buildNotification(appCtx, title, detail, progressPercent, indeterminate, showStopAi)
                     appCtx.getSystemService(NotificationManager::class.java)?.notify(NOTIF_ID, notif)
@@ -213,9 +222,11 @@ class BrowticForegroundService : Service() {
                 putExtra(EXTRA_INDETERMINATE, indeterminate)
                 putExtra(EXTRA_SHOW_STOP_AI, showStopAi)
             }
+            startPending = true
             runCatching {
                 appCtx.startForegroundService(intent)
             }.onFailure {
+                startPending = false
                 // Safe non-crashing notification fallback if app is in background
                 runCatching {
                     val notif = buildNotification(appCtx, title, detail, progressPercent, indeterminate, showStopAi)
@@ -227,11 +238,18 @@ class BrowticForegroundService : Service() {
         private fun stopIfIdle(context: Context) {
             if (!aiActive && !downloadActive) {
                 val appCtx = context.applicationContext
+                if (startPending && !isServiceRunning) {
+                    // Defer stop until onStartCommand satisfies startForeground()!
+                    pendingStop = true
+                    return
+                }
                 runCatching {
                     if (isServiceRunning) {
                         appCtx.stopService(Intent(appCtx, BrowticForegroundService::class.java))
                     }
                     isServiceRunning = false
+                    startPending = false
+                    pendingStop = false
                     appCtx.getSystemService(NotificationManager::class.java)?.cancel(NOTIF_ID)
                 }
             }

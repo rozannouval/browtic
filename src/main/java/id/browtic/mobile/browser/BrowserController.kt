@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.Looper
 import android.os.Message
 import android.view.View
 import android.webkit.CookieManager
@@ -108,6 +109,7 @@ class BrowserController(
     private var toastDismissJob: Job? = null
 
     init {
+        localLlmEngine.preferGpu = settings.localLlmUseGpu
         CookieManager.getInstance().setAcceptCookie(true)
         visitTracker.loadFromJson(prefs.loadVisitsJson(profile))
         visitTracker.topShortcuts(8).forEach { faviconCache.getOrFetch(it.host) }
@@ -133,8 +135,12 @@ class BrowserController(
     fun getActiveTab(): BrowserTab? = getTabById(activeTabId) ?: rawTabs.firstOrNull { it.alive }
 
     fun emitState() {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            scope.launch(Dispatchers.Main.immediate) { emitState() }
+            return
+        }
         val iconMap = faviconCache.icons.value
-        val uiTabs = rawTabs.map { t ->
+        val uiTabs = rawTabs.toList().map { t ->
             val host = VisitTracker.extractHost(t.url)
             t.toUi(faviconFallback = if (host != null) iconMap[host] else null)
         }
@@ -155,6 +161,10 @@ class BrowserController(
     }
 
     fun showToast(msg: String) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            scope.launch(Dispatchers.Main.immediate) { showToast(msg) }
+            return
+        }
         toastDismissJob?.cancel()
         _state.update { it.copy(toastMessage = msg) }
         toastDismissJob = scope.launch {
@@ -168,9 +178,14 @@ class BrowserController(
     }
 
     fun updateSettings(transform: (BrowserSettings) -> BrowserSettings) {
+        val prevGpu = settings.localLlmUseGpu
         settings = transform(settings)
         prefs.saveSettings(settings)
-        if (!isIncognito && (!settings.saveHistory || !settings.restoreTabs)) {
+        if (prevGpu != settings.localLlmUseGpu) {
+            localLlmEngine.preferGpu = settings.localLlmUseGpu
+            localLlmEngine.release()
+        }
+        if (!isIncognito && !settings.restoreTabs) {
             prefs.clearSavedTabs(profile)
         }
         rawTabs.forEach { applySettingsToWebView(it.webView) }
@@ -517,10 +532,12 @@ class BrowserController(
 
     fun persistTabs() {
         if (isIncognito || !settings.restoreTabs) return
-        val snapshots = rawTabs.filter { it.url.length < 4096 }.map {
-            SavedTabSnapshot(it.url, it.title, it.group, it.id == activeTabId)
+        runCatching {
+            val snapshots = rawTabs.toList().filter { it.url.length < 4096 }.map {
+                SavedTabSnapshot(it.url, it.title, it.group, it.id == activeTabId)
+            }
+            prefs.saveTabs(profile, snapshots)
         }
-        prefs.saveTabs(profile, snapshots)
     }
 
     private fun restoreTabsIfEnabled(): Boolean {
@@ -541,8 +558,19 @@ class BrowserController(
         }
         if (rawTabs.isEmpty()) return false
         activeTabId = if (selectedId > 0) selectedId else rawTabs.first().id
-        getActiveTab()?.let { if (it.url.isNotEmpty()) loadUrlInTab(it, it.url) }
         emitState()
+        // Defer WebView creation until after initial Compose frame so startup stays instant & non-blocking
+        getActiveTab()?.let { active ->
+            if (active.url.isNotEmpty()) {
+                scope.launch {
+                    runCatching {
+                        if (active.alive && active.url.isNotEmpty() && active.webView == null) {
+                            loadUrlInTab(active, active.url)
+                        }
+                    }
+                }
+            }
+        }
         return true
     }
 

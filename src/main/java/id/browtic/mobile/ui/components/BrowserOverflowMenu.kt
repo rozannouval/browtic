@@ -12,9 +12,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
@@ -102,111 +100,110 @@ fun BrowserOverflowMenu(
         shadowElevation = 6.dp,
         modifier = Modifier.width(288.dp)
     ) {
-        Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-            // Top Chrome quick-action strip inside a soft tonal pill
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                shape = RoundedCornerShape(18.dp),
+        // Material 3 DropdownMenu already wraps content in a vertically scrollable Column;
+        // nesting another verticalScroll() throws IllegalStateException!
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceContainerHighest,
+            shape = RoundedCornerShape(18.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 6.dp)
+        ) {
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                    .padding(horizontal = 2.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly
             ) {
+                IconButton(onClick = { onDismiss(); onBack() }, enabled = canGoBack, modifier = Modifier.size(40.dp)) {
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Kembali", modifier = Modifier.size(20.dp))
+                }
+                IconButton(onClick = { onDismiss(); onForward() }, enabled = canGoForward, modifier = Modifier.size(40.dp)) {
+                    Icon(Icons.AutoMirrored.Rounded.ArrowForward, "Maju", modifier = Modifier.size(20.dp))
+                }
+                IconButton(onClick = { onDismiss(); onReload() }, enabled = hasOpenPage, modifier = Modifier.size(40.dp)) {
+                    Icon(Icons.Rounded.Refresh, "Muat ulang", modifier = Modifier.size(20.dp))
+                }
+                IconButton(onClick = { onDismiss(); onBookmark() }, enabled = hasOpenPage && !isIncognito, modifier = Modifier.size(40.dp)) {
+                    Icon(
+                        if (isBookmarked) Icons.Rounded.Star else Icons.Rounded.StarOutline,
+                        "Bookmark",
+                        tint = if (isBookmarked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                IconButton(onClick = { onDismiss(); onShare() }, enabled = hasOpenPage, modifier = Modifier.size(40.dp)) {
+                    Icon(Icons.Rounded.Share, "Bagikan", modifier = Modifier.size(20.dp))
+                }
+            }
+        }
+
+        if (!isIncognito) {
+            MenuRow(
+                label = "Agentic AI",
+                icon = Icons.Rounded.AutoAwesome,
+                iconTint = MaterialTheme.colorScheme.primary,
+                badge = autopilotLabel
+            ) { onDismiss(); onOpenAiPrompt() }
+
+            if (hasOpenPage) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 2.dp, vertical = 2.dp),
-                    horizontalArrangement = Arrangement.SpaceEvenly
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    IconButton(onClick = { onDismiss(); onBack() }, enabled = canGoBack, modifier = Modifier.size(40.dp)) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Kembali", modifier = Modifier.size(20.dp))
-                    }
-                    IconButton(onClick = { onDismiss(); onForward() }, enabled = canGoForward, modifier = Modifier.size(40.dp)) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowForward, "Maju", modifier = Modifier.size(20.dp))
-                    }
-                    IconButton(onClick = { onDismiss(); onReload() }, enabled = hasOpenPage, modifier = Modifier.size(40.dp)) {
-                        Icon(Icons.Rounded.Refresh, "Muat ulang", modifier = Modifier.size(20.dp))
-                    }
-                    IconButton(onClick = { onDismiss(); onBookmark() }, enabled = hasOpenPage && !isIncognito, modifier = Modifier.size(40.dp)) {
-                        Icon(
-                            if (isBookmarked) Icons.Rounded.Star else Icons.Rounded.StarOutline,
-                            "Bookmark",
-                            tint = if (isBookmarked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                    IconButton(onClick = { onDismiss(); onShare() }, enabled = hasOpenPage, modifier = Modifier.size(40.dp)) {
-                        Icon(Icons.Rounded.Share, "Bagikan", modifier = Modifier.size(20.dp))
-                    }
+                    CompactActionPill(
+                        label = "Kerjakan soal",
+                        icon = Icons.Rounded.Checklist,
+                        modifier = Modifier.weight(1f),
+                        onClick = { onDismiss(); onSolveQuiz() }
+                    )
+                    CompactActionPill(
+                        label = "Ringkas",
+                        icon = Icons.Rounded.Summarize,
+                        modifier = Modifier.weight(1f),
+                        onClick = { onDismiss(); onSummarize() }
+                    )
                 }
             }
-
-            if (!isIncognito) {
-                MenuRow(
-                    label = "Agentic AI",
-                    icon = Icons.Rounded.AutoAwesome,
-                    iconTint = MaterialTheme.colorScheme.primary,
-                    badge = autopilotLabel
-                ) { onDismiss(); onOpenAiPrompt() }
-
-                if (hasOpenPage) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        CompactActionPill(
-                            label = "Kerjakan soal",
-                            icon = Icons.Rounded.Checklist,
-                            modifier = Modifier.weight(1f),
-                            onClick = { onDismiss(); onSolveQuiz() }
-                        )
-                        CompactActionPill(
-                            label = "Ringkas",
-                            icon = Icons.Rounded.Summarize,
-                            modifier = Modifier.weight(1f),
-                            onClick = { onDismiss(); onSummarize() }
-                        )
-                    }
-                }
-
-                MenuRow(
-                    label = "Chat AI",
-                    icon = Icons.Rounded.Forum,
-                    badge = if (chatCount > 0) "$chatCount" else null
-                ) { onDismiss(); onOpenChat() }
-
-                MenuDivider()
-            }
-
-            MenuRow("Tab baru", Icons.Rounded.Add) { onDismiss(); onNewTab() }
-            MenuRow("Tab samaran baru", Icons.Rounded.VisibilityOff) { onDismiss(); onNewPrivateTab() }
-            MenuRow("Kelompokkan tab", Icons.Rounded.CreateNewFolder) { onDismiss(); onGroupTab() }
-
-            MenuDivider()
-
-            if (hasOpenPage) {
-                MenuRow("Cari di halaman", Icons.Rounded.FindInPage) { onDismiss(); onFindInPage() }
-            }
-            MenuRow("Download", Icons.Rounded.Download) { onDismiss(); onOpenDownloads() }
-            if (!isIncognito) {
-                MenuRow("Histori", Icons.Rounded.History) { onDismiss(); onOpenHistory() }
-                MenuRow("Bookmark", Icons.Rounded.Bookmark) { onDismiss(); onOpenBookmarks() }
-            }
-            MenuRow("Hapus data", Icons.Rounded.DeleteSweep) { onDismiss(); onOpenClearData() }
-
-            MenuDivider()
 
             MenuRow(
-                label = "Pemblokir iklan",
-                icon = Icons.Rounded.Shield,
-                iconTint = if (adBlockEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                badge = if (adBlockEnabled) "ON · $blockedAdsCount" else "OFF",
-                badgeActive = adBlockEnabled
-            ) { onToggleAdBlock() }
-            MenuRow("Setelan", Icons.Rounded.Settings) { onDismiss(); onOpenSettings() }
-            Spacer(Modifier.height(4.dp))
+                label = "Chat AI",
+                icon = Icons.Rounded.Forum,
+                badge = if (chatCount > 0) "$chatCount" else null
+            ) { onDismiss(); onOpenChat() }
+
+            MenuDivider()
         }
+
+        MenuRow("Tab baru", Icons.Rounded.Add) { onDismiss(); onNewTab() }
+        MenuRow("Tab samaran baru", Icons.Rounded.VisibilityOff) { onDismiss(); onNewPrivateTab() }
+        MenuRow("Kelompokkan tab", Icons.Rounded.CreateNewFolder) { onDismiss(); onGroupTab() }
+
+        MenuDivider()
+
+        if (hasOpenPage) {
+            MenuRow("Cari di halaman", Icons.Rounded.FindInPage) { onDismiss(); onFindInPage() }
+        }
+        MenuRow("Download", Icons.Rounded.Download) { onDismiss(); onOpenDownloads() }
+        if (!isIncognito) {
+            MenuRow("Histori", Icons.Rounded.History) { onDismiss(); onOpenHistory() }
+            MenuRow("Bookmark", Icons.Rounded.Bookmark) { onDismiss(); onOpenBookmarks() }
+        }
+        MenuRow("Hapus data", Icons.Rounded.DeleteSweep) { onDismiss(); onOpenClearData() }
+
+        MenuDivider()
+
+        MenuRow(
+            label = "Pemblokir iklan",
+            icon = Icons.Rounded.Shield,
+            iconTint = if (adBlockEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            badge = if (adBlockEnabled) "ON · $blockedAdsCount" else "OFF",
+            badgeActive = adBlockEnabled
+        ) { onToggleAdBlock() }
+        MenuRow("Setelan", Icons.Rounded.Settings) { onDismiss(); onOpenSettings() }
+        Spacer(Modifier.height(4.dp))
     }
 }
 

@@ -3,8 +3,8 @@ package id.browtic.mobile.data
 import android.app.ActivityManager
 import android.content.Context
 import android.net.Uri
+import android.os.Build
 import android.util.Log
-import com.google.ai.edge.litertlm.ActivationDataType
 import com.google.ai.edge.litertlm.Backend
 import com.google.ai.edge.litertlm.Content
 import com.google.ai.edge.litertlm.Contents
@@ -151,6 +151,9 @@ class LocalLlmEngine(private val context: Context) {
     private var loadedModelId: String? = null
     private var downloadJob: Job? = null
 
+    @Volatile
+    var preferGpu: Boolean = false
+
     private val _state = MutableStateFlow(LocalModelsUiState(downloadedIds = scanDownloadedIds()))
     val state: StateFlow<LocalModelsUiState> = _state.asStateFlow()
 
@@ -207,7 +210,7 @@ class LocalLlmEngine(private val context: Context) {
                         instanceFollowRedirects = false
                         connectTimeout = 20_000
                         readTimeout = 45_000
-                        setRequestProperty("User-Agent", "Browtic/0.7.0")
+                        setRequestProperty("User-Agent", "Browtic/0.7.1")
                         if (existingBytes > 0L) setRequestProperty("Range", "bytes=$existingBytes-")
                     }
                     val code = conn.responseCode
@@ -414,47 +417,68 @@ class LocalLlmEngine(private val context: Context) {
             }
         }
 
-        val attempts = listOf(
-            "GPU (FP16)" to {
-                EngineConfig(
-                    modelPath = file.absolutePath,
-                    backend = Backend.GPU(),
-                    maxNumTokens = 1536,
-                    cacheDir = cacheDir.absolutePath,
-                    activationDataType = ActivationDataType.FLOAT16
-                )
-            },
-            "GPU" to {
-                EngineConfig(
-                    modelPath = file.absolutePath,
-                    backend = Backend.GPU(),
-                    maxNumTokens = 1536,
-                    cacheDir = cacheDir.absolutePath
-                )
-            },
-            "CPU (4T)" to {
+        val gpuProbeLock = File(cacheDir, "gpu_probe_${cleanId}.lock")
+        val gpuBlocked = File(cacheDir, "gpu_blocked_${cleanId}.flag")
+        if (gpuProbeLock.exists()) {
+            // Previous GPU initialization crashed natively (SIGSEGV/SIGABRT) — block GPU permanently for this model!
+            runCatching { gpuBlocked.createNewFile() }
+            runCatching { gpuProbeLock.delete() }
+            Log.w("BrowticLocalLLM", "Detected prior native GPU crash for $cleanId; switching to CPU safely.")
+        }
+
+        val attempts = buildList<Pair<String, () -> EngineConfig>> {
+            if (preferGpu && !isEmulator() && !gpuBlocked.exists()) {
+                add("GPU" to {
+                    EngineConfig(
+                        modelPath = file.absolutePath,
+                        backend = Backend.GPU(),
+                        maxNumTokens = 2048,
+                        cacheDir = cacheDir.absolutePath
+                    )
+                })
+            }
+            add("CPU (4T)" to {
                 EngineConfig(
                     modelPath = file.absolutePath,
                     backend = Backend.CPU(threadCount = 4),
-                    maxNumTokens = 1536,
+                    maxNumTokens = 2048,
                     cacheDir = cacheDir.absolutePath
                 )
-            }
-        )
+            })
+            add("CPU" to {
+                EngineConfig(
+                    modelPath = file.absolutePath,
+                    backend = Backend.CPU(),
+                    maxNumTokens = 1024
+                )
+            })
+        }
         var lastErr: Throwable? = null
         for ((label, makeConfig) in attempts) {
+            val isGpu = label == "GPU"
+            if (isGpu) runCatching { gpuProbeLock.createNewFile() }
             try {
                 val created = Engine(makeConfig()).also { it.initialize() }
+                if (isGpu) runCatching { gpuProbeLock.delete() }
                 engine = created
                 loadedModelId = cleanId
                 _state.update { it.copy(loadedModelId = cleanId, activeBackend = label, lastError = null) }
                 return created
             } catch (t: Throwable) {
+                if (isGpu) runCatching { gpuProbeLock.delete() }
                 Log.w("BrowticLocalLLM", "Backend $label init failed for $cleanId", t)
                 lastErr = t
             }
         }
         throw IOException("Gagal memuat model offline (${lastErr?.message?.take(60) ?: "memori tidak cukup"}). Coba model Qwen 3 0.6B.")
+    }
+
+    private fun isEmulator(): Boolean {
+        val fp = Build.FINGERPRINT.orEmpty().lowercase()
+        val hw = Build.HARDWARE.orEmpty().lowercase()
+        val model = Build.MODEL.orEmpty().lowercase()
+        return fp.contains("generic") || fp.contains("emulator") || fp.contains("emu64") ||
+            hw.contains("goldfish") || hw.contains("ranchu") || model.contains("sdk_gphone")
     }
 
     fun release() {

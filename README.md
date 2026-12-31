@@ -1,8 +1,13 @@
-# Browtic 0.7.0
+# Browtic 0.7.1
 
 ![Browtic Icon](docs/assets/browtic-icon-v0.3.png)
 
 Browser **Agentic AI** Android berbasis **Native Kotlin + Jetpack Compose Material 3** (gaya Google Chrome / Pixel GM3), **Kotlin Coroutines**, dan engine AI **Hybrid (Cloud + On-Device Offline LiteRT-LM)**.
+
+## Hotfix v0.7.1
+- **Perbaikan crash dropdown `⋮`**: menghapus `verticalScroll()` ganda di dalam Material 3 `DropdownMenu` yang memicu `IllegalStateException` saat tombol `⋮` diketuk.
+- **Perbaikan native `SIGSEGV` pada LLM lokal**: `LocalLlmEngine` kini berjalan default pada **`Backend.CPU(threadCount = 4)`** (YNNPACK/XNNPACK ARM64 NEON) tanpa memaksa `ActivationDataType.FLOAT16`, dilengkapi toggle **Akselerasi GPU (Eksperimental)** dengan *crash sentinel* otomatis agar `SIGSEGV` pada driver GPU tidak mematikan aplikasi.
+- **Hardening startup & foreground service**: mencegah race `startForegroundService` / `stopService`, membuat `emitState()` & `showToast()` aman lintas thread, menunda muat ulang tab setelah frame awal UI, dan menambahkan proteksi pemulihan otomatis bila terjadi crash-loop cepat.
 
 ## Pembaruan Utama v0.7.0
 

@@ -7,6 +7,8 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.speech.RecognizerIntent
 import android.view.WindowManager
@@ -56,11 +58,38 @@ open class Main : ComponentActivity() {
         fileChooserCallback = null
     }
 
+    private val stabilityHandler = Handler(Looper.getMainLooper())
+    private val clearCrashCounter = Runnable {
+        getSharedPreferences("stability", MODE_PRIVATE).edit().putInt("quick_crash_count", 0).apply()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         val isIncognito = this is Private
         if (isIncognito) Private.initStorage()
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+
+        if (!isIncognito) {
+            val sp = getSharedPreferences("stability", MODE_PRIVATE)
+            val now = System.currentTimeMillis()
+            val lastLaunch = sp.getLong("last_launch_ts", 0L)
+            var count = sp.getInt("quick_crash_count", 0)
+            count = if (lastLaunch > 0L && now - lastLaunch < 8_000L) count + 1 else 0
+            if (count >= 2) {
+                // Recover automatically from any rapid crash loop (bad saved tab or GPU driver)
+                val settingsSp = getSharedPreferences("settings", MODE_PRIVATE)
+                val profile = settingsSp.getString("profile", "") ?: ""
+                val prefsJson = runCatching { org.json.JSONObject(settingsSp.getString("prefs", "{}") ?: "{}") }.getOrNull()
+                prefsJson?.put("localLlmUseGpu", false)
+                settingsSp.edit()
+                    .remove("local:$profile:tabs")
+                    .apply { if (prefsJson != null) putString("prefs", prefsJson.toString()) }
+                    .apply()
+                count = 0
+            }
+            sp.edit().putLong("last_launch_ts", now).putInt("quick_crash_count", count).apply()
+            stabilityHandler.postDelayed(clearCrashCounter, 10_000L)
+        }
 
         browser = BrowserController(applicationContext, isIncognito)
         agent = AgentOrchestrator(
@@ -189,24 +218,25 @@ open class Main : ComponentActivity() {
 
     override fun onPause() {
         super.onPause()
-        browser.persistTabs()
+        if (::browser.isInitialized) browser.persistTabs()
     }
 
     override fun onStop() {
         super.onStop()
-        browser.persistTabs()
+        if (::browser.isInitialized) browser.persistTabs()
     }
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        if (level >= TRIM_MEMORY_BACKGROUND || level == TRIM_MEMORY_RUNNING_CRITICAL) {
+        if (::browser.isInitialized && (level >= TRIM_MEMORY_BACKGROUND || level == TRIM_MEMORY_UI_HIDDEN)) {
             runCatching { browser.localLlmEngine.release() }
         }
     }
 
     override fun onDestroy() {
-        agent.shutdown()
-        browser.destroy()
+        stabilityHandler.removeCallbacks(clearCrashCounter)
+        if (::agent.isInitialized) agent.shutdown()
+        if (::browser.isInitialized) browser.destroy()
         super.onDestroy()
     }
 }

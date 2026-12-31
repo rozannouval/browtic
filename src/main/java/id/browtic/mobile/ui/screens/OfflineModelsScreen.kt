@@ -43,11 +43,14 @@ import id.browtic.mobile.data.LocalModelsUiState
 import id.browtic.mobile.ui.components.ExpressiveGroupedColumn
 import id.browtic.mobile.ui.components.ExpressiveSectionTitle
 import id.browtic.mobile.ui.components.ExpressiveSettingRow
+import id.browtic.mobile.ui.components.ExpressiveSwitchRow
 import id.browtic.mobile.ui.theme.expressiveItemShape
 
 @Composable
 fun OfflineModelsScreen(
     uiState: LocalModelsUiState,
+    useGpu: Boolean,
+    onToggleGpu: (Boolean) -> Unit,
     onStartDownload: (LocalModelSpec) -> Unit,
     onCancelDownload: () -> Unit,
     onDeleteModel: (String) -> Unit,
@@ -89,6 +92,15 @@ fun OfflineModelsScreen(
                 }
             }
         }
+
+        Spacer(Modifier.height(10.dp))
+        ExpressiveSwitchRow(
+            title = "Akselerasi GPU (Eksperimental)",
+            icon = Icons.Rounded.Memory,
+            checked = useGpu,
+            shape = expressiveItemShape(0, 1),
+            onCheckedChange = onToggleGpu
+        )
 
         ExpressiveSectionTitle("Model Resmi")
         ExpressiveGroupedColumn(itemCount = catalog.size) { idx, shape ->

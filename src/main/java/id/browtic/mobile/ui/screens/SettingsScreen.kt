@@ -201,6 +201,8 @@ fun SettingsScreen(
                 )
                 SettingsPage.OFFLINE_MODELS -> OfflineModelsScreen(
                     uiState = localModelsState,
+                    useGpu = settings.localLlmUseGpu,
+                    onToggleGpu = { enabled -> onUpdateSettings { it.copy(localLlmUseGpu = enabled) } },
                     onStartDownload = onStartLocalDownload,
                     onCancelDownload = onCancelLocalDownload,
                     onDeleteModel = onDeleteLocalModel,
@@ -935,7 +937,7 @@ private fun AboutSettingsView(
         Spacer(Modifier.height(10.dp))
         BrowticEmblem(size = 76.dp)
         Spacer(Modifier.height(12.dp))
-        Text("Browtic 0.7.0", style = MaterialTheme.typography.headlineMedium)
+        Text("Browtic 0.7.1", style = MaterialTheme.typography.headlineMedium)
         Spacer(Modifier.height(22.dp))
 
         ExpressiveGroupedColumn(itemCount = 2) { idx, shape ->
@@ -950,7 +952,7 @@ private fun AboutSettingsView(
                         checking = true
                         statusText = null
                         scope.launch {
-                            val res = UpdateChecker.checkLatestRelease("0.7.0")
+                            val res = UpdateChecker.checkLatestRelease("0.7.1")
                             checking = false
                             res.onSuccess { info ->
                                 updateInfo = info

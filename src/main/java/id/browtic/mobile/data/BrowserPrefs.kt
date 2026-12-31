@@ -128,6 +128,7 @@ data class BrowserSettings(
     val maxQuizPages: Int = 10,
     val maxAgentSteps: Int = 15,
     val maxConcurrentAgents: Int = 3,
+    val localLlmUseGpu: Boolean = false,
     // Model assignments (3 roles: 0=Autopilot/Nav, 1=Read/Research, 2=Quiz)
     val role0: String = "",
     val role1: String = "",
@@ -191,6 +192,7 @@ data class BrowserSettings(
         put("limit", maxQuizPages)
         put("maxAgentSteps", maxAgentSteps)
         put("steps", maxConcurrentAgents)
+        put("localLlmUseGpu", localLlmUseGpu)
         put("role0", role0); put("role1", role1); put("role2", role2)
         put("backup0", backup0); put("backup1", backup1); put("backup2", backup2)
     }
@@ -231,6 +233,7 @@ data class BrowserSettings(
                 maxQuizPages = json.optInt("limit", 10).coerceIn(1, 25),
                 maxAgentSteps = json.optInt("maxAgentSteps", 15).coerceIn(5, 30),
                 maxConcurrentAgents = json.optInt("steps", 3).coerceIn(1, 5),
+                localLlmUseGpu = json.optBoolean("localLlmUseGpu", false),
                 role0 = json.optString("role0", ""),
                 role1 = json.optString("role1", ""),
                 role2 = json.optString("role2", ""),
