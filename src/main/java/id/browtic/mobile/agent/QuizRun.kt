@@ -54,7 +54,6 @@ internal class QuizRun(
     private var verified = 0
     private val notes = mutableListOf<String>()
     private val seen = mutableSetOf<List<List<String>>>()
-    private val remaining get() = (options.limit ?: Int.MAX_VALUE) - targeted
     private val action get() = if (write) "terisi" else "saran"
     fun summary() = "$verified/$targeted $action · ${targeted - verified} perlu tinjauan"
     fun report() = notes.joinToString("\n")
@@ -95,24 +94,16 @@ internal class QuizRun(
         return null
     }
 
-    private fun batches(qs: List<JSONObject>): List<List<JSONObject>> {
-        val result = mutableListOf<List<JSONObject>>()
-        var pending = mutableListOf<JSONObject>()
-        fun flush() {
-            if (pending.isNotEmpty()) result.add(pending)
-            pending = mutableListOf()
+    suspend fun execute(): String = QuizPlanner(options.limit, local).use { planner ->
+        try {
+            execute(planner)
+        } finally {
+            targeted = planner.targeted
+            verified = planner.verified
         }
-        for (q in qs) {
-            val single = local || q.optBoolean("hasMedia") || q.optBoolean("hasCode")
-            if (single || pending.size == 5) flush()
-            pending.add(q)
-            if (single) flush()
-        }
-        flush()
-        return result
     }
 
-    suspend fun execute(): String {
+    private suspend fun execute(planner: QuizPlanner): String {
         for (page in 1..maxPages) {
             progress("Memindai halaman $page", page)
             val doc = awaitPage() ?: return "Soal tidak terbaca atau halaman berulang."
@@ -121,18 +112,18 @@ internal class QuizRun(
             val key = pageKey(qs)
             seen.add(key)
             skipped.clear()
-            val targets = qs.filterNot { it.optBoolean("answered") }.take(remaining)
-            // Reserve before inference. A failed item must never cause N+1 to be touched.
-            targeted += targets.size
-            val pending = targets.map { it.getInt("id") }.toMutableSet()
+            val batches = planner.plan(page, qs)
+            targeted = planner.targeted
+            val pending = batches.flatten().map { it.getInt("id") }.toMutableSet()
             val pageAnswers = mutableListOf<JSONObject>()
             notes.add("Halaman $page · target ${pending.joinToString().ifEmpty { "kosong" }}")
-            for (batch in batches(targets)) {
+            for (batch in batches) {
                 progress("Halaman $page · $verified $action · soal ${batch.first().getInt("id")}", page)
                 if (pageKey(questions(scan())) != key) return "Halaman berubah. Periksa target."
                 val answers = request(batch).toMutableList()
                 for (q in batch) {
-                    if (q.getInt("id") !in skipped && answers.none { it.getInt("id") == q.getInt("id") } && !q.optBoolean("hasMedia")) {
+                    val id = q.getInt("id")
+                    if (answers.none { it.getInt("id") == id } && planner.retry(id, id in skipped)) {
                         answers.addAll(request(listOf(q)))
                     }
                 }
@@ -140,8 +131,9 @@ internal class QuizRun(
                 if (!write) {
                     for (a in answers) {
                         notes.add("#${a.getInt("id")} · ${a.opt("text") ?: a.opt("choices")}")
-                        pending.remove(a.getInt("id"))
-                        verified++
+                        val id = a.getInt("id")
+                        if (planner.verify(id)) pending.remove(id)
+                        verified = planner.verified
                     }
                     continue
                 }
@@ -156,10 +148,15 @@ internal class QuizRun(
                 if (pageKey(questions(scan())) != key) return "Isi halaman berubah sebelum verifikasi."
                 val ids = dom("verify_questions", JSONObject().put("answers", JSONArray(pageAnswers)))
                     ?.optJSONArray("verified") ?: JSONArray()
-                for (i in 0 until ids.length()) if (pending.remove(ids.getInt(i))) verified++
+                val written = pageAnswers.map { it.getInt("id") }.toSet()
+                for (i in 0 until ids.length()) {
+                    val id = ids.getInt(i)
+                    if (id in written && planner.verify(id)) pending.remove(id)
+                }
+                verified = planner.verified
             }
             if (pending.isNotEmpty()) notes.add("Periksa halaman $page · soal ${pending.joinToString()}")
-            if (remaining == 0) return "Batas $targeted soal tercapai."
+            if (planner.full) return "Batas $targeted soal tercapai."
             if (!options.allPages) return "Hanya halaman ini."
             val latest = scan()
             if (pageKey(questions(latest)) != key) return "Halaman berubah."

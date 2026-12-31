@@ -686,7 +686,8 @@ class BrowserController(
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val target = request.url.toString()
                 if (request.isForMainFrame && !request.hasGesture() && tab.navigationAllowed?.invoke(target) == false) {
-                    tab.loadProblem = LoadProblem.MANUAL
+                    // An old redirect must not mark a newly corrected page as failed.
+                    if (tab.navigationAllowed?.invoke(tab.url) == false) tab.loadProblem = LoadProblem.MANUAL
                     return true
                 }
                 if (target.startsWith("about:") || target.startsWith("data:") || target.startsWith("blob:")) return false
@@ -763,7 +764,7 @@ class BrowserController(
             override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
                 if (!tab.alive || view !== tab.webView || url == null) return
                 if (url.startsWith("about:") || url.startsWith("data:")) return
-                if (!isSafeWebUrl(url)) return
+                if (!isSafeWebUrl(url) || tab.navigationAllowed?.invoke(url) == false) return
                 tab.navigationEpoch++
                 tab.loadProblem = null
                 tab.url = url
@@ -781,7 +782,7 @@ class BrowserController(
 
             override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
                 if (!tab.alive || view !== tab.webView || url == null) return
-                if (isSafeWebUrl(url)) {
+                if (isSafeWebUrl(url) && tab.navigationAllowed?.invoke(url) != false) {
                     tab.url = url
                     tab.canGoBack = view.canGoBack()
                     tab.canGoForward = view.canGoForward()
@@ -792,6 +793,7 @@ class BrowserController(
             override fun onPageFinished(view: WebView, url: String?) {
                 if (!tab.alive || view !== tab.webView || url == null) return
                 if (url.startsWith("about:") || url.startsWith("data:")) return
+                if (tab.navigationAllowed?.invoke(url) == false) return
                 if (tab.navigationAllowed != null && view.url != null && view.url != url && tab.url != url) return
                 tab.url = url
                 tab.isLoading = false

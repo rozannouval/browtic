@@ -5,6 +5,7 @@ import java.util.concurrent.atomic.AtomicLong
 
 internal object NativePolicy {
     init { System.loadLibrary("browtic_core") }
+    external fun quiz(handle: Long, op: Int, id: Int, flags: Int): Int
     external fun event(run: Long, op: Int, id: Int, value: Int): Int
 }
 

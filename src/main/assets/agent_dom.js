@@ -357,6 +357,38 @@
     } catch { return ''; }
   }
 
+  // DOM identity stays in this document. Replacing a node or changing the
+  // destination after observation invalidates the old action.
+  const observedNode = Symbol.for('browtic.observed.node');
+  function identity(el) {
+    return JSON.stringify([el.tagName, el.type, el.getAttribute('role'), el.getAttribute('aria-label'),
+      el.getAttribute('name'), el.getAttribute('placeholder'), el.href || el.closest('a')?.href || '',
+      el.form?.action || '', el.matches('button,a,[role="button"],[role="link"]') ? publicText(el) : '']);
+  }
+
+  // An autofocus search box can stay focused after our own type action.
+  // Track only ownership, never the field contents. The next edit or blur hands it back.
+  const agentInput = Symbol.for('browtic.agent.input');
+  function markAgentInput(el) {
+    if (el[agentInput]) return;
+    el[agentInput] = true;
+    function release() {
+      delete el[agentInput];
+      el.removeEventListener('input', release, true);
+      el.removeEventListener('blur', release, true);
+    }
+    el.addEventListener('input', release, true);
+    el.addEventListener('blur', release, true);
+  }
+
+  function editing() {
+    let el = document.activeElement;
+    while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement;
+    if (!el || !el.matches('input,textarea,[contenteditable=true],[role=textbox]')) return false;
+    if (el.matches('input[type=button],input[type=radio],input[type=checkbox],input[type=submit]')) return false;
+    return !el[agentInput] && !!(el.value || el.innerText);
+  }
+
   function observeDom(p) {
     const blocker = detectBlocker('observe');
     deepQueryAll('[data-browtic-id]').forEach((el) => el.removeAttribute('data-browtic-id'));
@@ -379,6 +411,7 @@
     ordered.forEach((el, idx) => {
       const id = idx + 1;
       el.setAttribute('data-browtic-id', String(id));
+      el[observedNode] = identity(el);
       const tag = el.tagName.toLowerCase();
       const type = (el.getAttribute('type') || '').toLowerCase();
       const role = (el.getAttribute('role') || '').toLowerCase();
@@ -406,6 +439,7 @@
     return {
       url: publicUrl(location.href),
       title: clean(document.title),
+      editing: editing(),
       networkError: location.protocol === 'chrome-error:' ||
         (!!document.querySelector('#main-frame-error, #errorPageContainer') &&
           /\b(?:ERR_(?:NAME_NOT_RESOLVED|CONNECTION_REFUSED|CONNECTION_TIMED_OUT|TOO_MANY_REDIRECTS)|DNS_PROBE_FINISHED_NXDOMAIN)\b/i.test(document.body?.innerText || '')),
@@ -430,6 +464,7 @@
   function performAct(p) {
     const type = p.type;
     if (type === 'clear_visuals') return clearVisuals();
+    if (editing()) return { ok: false, editing: true };
     if (type === 'scroll') {
       const dir = p.direction || 'down';
       const amt = p.amount || Math.round((window.innerHeight || 600) * 0.8);
@@ -442,7 +477,7 @@
     if (!Number.isInteger(p.id)) return { ok: false };
     const el = deepQueryAll(`[data-browtic-id="${p.id}"]`)[0];
     if (!el) return { ok: false, error: `Elemen ID ${p.id} tidak ditemukan.` };
-    if (sensitive(el) || el.disabled || !isLayoutVisible(el)) return { ok: false };
+    if (sensitive(el) || el.disabled || !isLayoutVisible(el) || el[observedNode] !== identity(el)) return { ok: false };
     try { el.scrollIntoView({ behavior: 'instant', block: 'center' }); } catch (_) {}
 
     if (type === 'click') {
@@ -464,6 +499,7 @@
       const txt = String(p.text ?? '');
       highlightElement(el, 'Mengisi kolom');
       setNativeValue(el, txt);
+      if (el.matches(':focus')) markAgentInput(el);
       if (p.submit) {
         const keyOpts = { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true };
         el.dispatchEvent(new KeyboardEvent('keydown', keyOpts));
@@ -993,6 +1029,7 @@
   }
 
   switch (action) {
+    case 'editing': return { editing: editing() };
     case 'ready': return { state: document.readyState };
     case 'clean_ads': return cleanAds();
     case 'extract': return extractArticle();

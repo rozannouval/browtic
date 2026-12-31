@@ -1,5 +1,12 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'browser.dart';
+
+@pragma('vm:entry-point')
+void browserMain() {
+  WidgetsFlutterBinding.ensureInitialized();
+  runApp(const BrowserBridge());
+}
 
 const channel = MethodChannel('id.browtic.mobile/agent');
 

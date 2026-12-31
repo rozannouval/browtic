@@ -195,3 +195,38 @@ test('N2 | identify an unreachable page, not an article mentioning an error code
   await page.setContent('<div id="main-frame-error">DNS_PROBE_FINISHED_NXDOMAIN</div>');
   expect((await call(page, 'observe')).networkError).toBe(true);
 });
+
+test('U4 | late action preserves manual text and focus until the editor is left', async ({ page }) => {
+  await page.setContent('<input type="search" aria-label="Cari"><button>Jalankan</button>');
+  const before = await call(page, 'observe');
+  const search = page.getByRole('searchbox');
+  await search.fill('ketikan pengguna');
+  const id = before.elements.find(e => e.tag === 'input').id;
+  expect((await call(page,'editing')).editing).toBe(true);
+  expect(await call(page,'act',{type:'type',id,text:'model'})).toMatchObject({ok:false,editing:true});
+  await expect(search).toBeFocused();
+  await expect(search).toHaveValue('ketikan pengguna');
+  await search.blur();
+  expect((await call(page,'editing')).editing).toBe(false);
+});
+
+test('N5 | ignore a link retargeted while inference was pending', async ({ page }) => {
+  await page.setContent('<a href="https://new.example/page" onclick="event.preventDefault();window.clicked=true">Artikel</a>');
+  const id = (await call(page, 'observe')).elements[0].id;
+  await page.locator('a').evaluate(a => {a.href='https://old.example/page';});
+  expect((await call(page, 'act', {type:'click',id})).ok).toBe(false);
+  expect(await page.evaluate(()=>window.clicked)).toBeUndefined();
+});
+
+test('U5 | agent typing in an autofocus field does not pause until the user edits', async ({ page }) => {
+  await page.setContent('<input type="search" aria-label="Cari"><button>Jalankan</button>');
+  const search = page.getByRole('searchbox');
+  await search.focus();
+  const id = (await call(page, 'observe')).elements.find(e => e.tag === 'input').id;
+  expect((await call(page, 'act', {type: 'type', id, text: 'buku'})).ok).toBe(true);
+  await expect(search).toHaveValue('buku');
+  expect((await call(page, 'observe')).editing).toBe(false);
+  await search.press('a');
+  expect((await call(page, 'observe')).editing).toBe(true);
+  expect(await call(page, 'act', {type: 'scroll'})).toMatchObject({ok: false, editing: true});
+});

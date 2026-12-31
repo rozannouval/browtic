@@ -319,28 +319,31 @@ fun BrowticApp(
                     )
 
                     if (activeTab.isHome) {
-                        HomeScreen(
-                            engine = browserState.settings.engine,
-                            autopilotMode = browserState.settings.autopilotMode,
-                            isIncognito = browserState.isIncognito,
-                            shortcuts = browserState.shortcuts,
-                            favicons = favicons,
-                            chatCount = agentState.chatMessages.size,
-                            voiceText = voiceText,
-                            onConsumeVoiceText = onConsumeVoiceText,
-                            onNavigate = { browser.navigate(it) },
-                            onPromptAi = { agent.submitPrompt(it) },
-                            onVoiceClick = onVoiceClick,
-                            onOpenIncognito = onOpenPrivate,
-                            onOpenNormal = onOpenNormal,
-                            onOpenDownloads = { overlay = AppOverlay.Downloads },
-                            onOpenChat = { overlay = AppOverlay.Results },
-                            onTogglePinShortcut = { browser.pinOrUnpinShortcut(it) },
-                            onDismissShortcut = { browser.dismissShortcut(it) },
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(MaterialTheme.colorScheme.background)
-                        )
+                        androidx.compose.runtime.key(activeTab.id, browserState.profile) {
+                            HomeScreen(
+                                engine = browserState.settings.engine,
+                                autopilotMode = browserState.settings.autopilotMode,
+                                isIncognito = browserState.isIncognito,
+                                shortcuts = browserState.shortcuts,
+                                favicons = favicons,
+                                chatCount = agentState.chatMessages.size,
+                                voiceText = voiceText,
+                                onConsumeVoiceText = onConsumeVoiceText,
+                                onNavigate = { browser.navigate(it) },
+                                onPromptAi = { agent.submitPrompt(it) },
+                                onVoiceClick = onVoiceClick,
+                                onOpenIncognito = onOpenPrivate,
+                                onOpenNormal = onOpenNormal,
+                                onOpenDownloads = { overlay = AppOverlay.Downloads },
+                                onOpenChat = { overlay = AppOverlay.Results },
+                                onOpenTasks = onAgentPanel,
+                                onTogglePinShortcut = { browser.pinOrUnpinShortcut(it) },
+                                onDismissShortcut = { browser.dismissShortcut(it) },
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(MaterialTheme.colorScheme.background)
+                            )
+                        }
                     }
 
                     AgentHudOverlay(

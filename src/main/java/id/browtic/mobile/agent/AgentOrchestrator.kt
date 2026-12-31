@@ -630,6 +630,11 @@ class AgentOrchestrator(
                     }
                     step++
                     updateSession(tabId, tab.title, AgentTaskKind.AUTOPILOT, "Langkah $step · Menganalisis", step, maxSteps)
+                    if (obs.optBoolean("editing")) {
+                        pause("Anda sedang mengetik. Selesaikan ketikan, ketuk di luar kolom lalu lanjutkan.")
+                        step--
+                        continue
+                    }
                     val task = run.preferredHost?.let { Domains.replaceGoal(goal, it) } ?: goal
                     val fast = if (userInstructions.isEmpty() && repeatCount == 0) {
                         AgentActionParser.tryFastPathAutopilotAction(task, obs, clickedIds, typedSearch)
@@ -667,6 +672,15 @@ class AgentOrchestrator(
                     }
 
                     if (tab.url != observedUrl || epoch != tab.navigationEpoch || revision != run.revision || tab.loadProblem != null || _state.value.sessions[tabId]?.isPaused == true) continue
+                    if (fast == null) {
+                        val editing = evalDom(tab, "editing", JSONObject()) ?: continue
+                        if (tab.url != observedUrl || epoch != tab.navigationEpoch || revision != run.revision ||
+                            tab.loadProblem != null || _state.value.sessions[tabId]?.isPaused == true) continue
+                        if (editing.optBoolean("editing")) {
+                            pause("Anda sedang mengetik. Selesaikan ketikan, ketuk di luar kolom lalu lanjutkan.")
+                            continue
+                        }
+                    }
                     val link = when (parsed) {
                         is ParsedAgentAction.Navigate -> parsed.url
                         is ParsedAgentAction.Click -> obs.optJSONArray("elements")?.objects()

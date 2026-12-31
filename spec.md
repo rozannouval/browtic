@@ -18,6 +18,10 @@ Kontrak target untuk pembangunan ulang Android. Untuk status, urutan, dan perint
 
 ## U. Tombol AI, fokus dan kontrol
 
+**Alpha 3.** `browserMain` menampilkan beranda, riwayat, markah, unduhan dan hapus data. `BrowserPane` mengirim snapshot ke Flutter melalui `id.browtic.mobile/browser` dan memeriksa aksi terhadap item yang masih ada. Halaman web tidak mendapat akses ke kanal. Saat menu pintasan tampil, Kembali menutup menu terlebih dahulu. Hapus entri unduhan hanya menghapus catatan. Pilihan hapus data yang berubah membatalkan konfirmasi lama.
+
+**U4.** Saat kolom aktif berisi teks, navigasi AI harus memberi pengguna kesempatan menyelesaikan ketikan. Periksa ulang sebelum aksi yang tertunda. Tes widget membuktikan fokus Flutter saat ukuran berubah. Uji DOM memeriksa teks dan fokus halaman. Keyboard Android tetap perlu uji perangkat.
+
 **Alpha 2.** `AgentActivity` adalah layar Flutter internal dari ikon ✨ di bilah alamat atau menu. `Main` memvalidasi identitas tab dan revisi untuk tugas baru. HUD juga menerima koreksi selama navigasi. Panel Flutter belum menggantikan seluruh UI Compose. Tes widget mencakup cadangan, koreksi dan batas soal.
 
 **Alpha 1.** `ui/components/QuizControls.kt` dan `ui/BrowticApp.kt` menempatkan aksi pada bilah tersendiri agar tombol perintah tetap tersedia. Ketuk ringkasan untuk pengaturan. Awal penggunaan cloud dari bilah memerlukan konfirmasi. Jika deteksi terlambat, buka menu Kerjakan soal. U1 adalah tes DOM desktop. IME Android belum diuji.
@@ -39,6 +43,8 @@ Kontrak target untuk pembangunan ulang Android. Untuk status, urutan, dan perint
 Panel memuat pilihan tunggal **Halaman ini / Semua halaman**, **Semua soal kosong / Maksimal N**, input angka, tujuan pemrosesan dan tombol **Terapkan**. Tampilkan contoh “Halaman ini · maks. 5 · HP”. Cakupan berlaku untuk run baru di tab dan formulir itu saja. Setelah berganti formulir atau profil, kembali ke default. Hindari perluasan cakupan diam-diam.
 
 **U3 · visual.** Gunakan Material 3, target sentuh minimal 48 dp, TalkBack, font besar, mode terang/gelap, dan opsi kurangi gerak. Gunakan teks dan ikon untuk status. HUD ringkas memperlihatkan pekerjaan, perangkat, progres dan tombol stop. Detail hanya atas permintaan. Jangan membacakan setiap token. Jangan mengganti halaman atau memaksa fokus ke Chat saat agen melapor. Preview tetap menampilkan kondisi halaman aktual.
+
+**U5.** Pengisian otomatis pada kolom yang sudah fokus tidak boleh membuat agen menjeda tugasnya sendiri. Tandai asal input tanpa menyalin isinya. Hapus penanda saat ada input baru atau fokus lepas. Tes di `tests/contracts.spec.cjs` menyimulasikan pengguna mengambil alih setelah agen mengetik.
 
 ## R. Mesin tugas dan penyimpanan progres
 
@@ -63,6 +69,8 @@ Panel memuat pilihan tunggal **Halaman ini / Semua halaman**, **Semua soal koson
 **R3 · konsistensi.** Maksimal satu penulis per tab. Gunakan structured concurrency, antrean serial untuk mutasi dan batas waktu pada tiap callback WebView/model. Stop menaikkan `generation` dan membatalkan anak tugas. Periksa token pembatalan lagi sebelum mutasi, abaikan respons lama. Setelah proses mati atau hasil aksi tidak pasti, cocokkan halaman dan baca ulang sebelum melanjutkan atas pilihan pengguna. Jika ambigu, minta tinjauan. Simpan minimal ID, status dan bukti tersanitasi per profil dalam penyimpanan privat. Hapus ketika riwayat tugas dihapus. Jangan simpan gambar mentah sebagai checkpoint.
 
 ## Q. Pengisian latihan satu ketukan
+
+**Alpha 3.** `QuizPlanner` membuka satu sesi Rust per `QuizRun` dan menutupnya saat selesai, gagal atau dibatalkan. Hanya ID numerik dan penanda yang melewati JNI. ID soal berlaku per halaman. Soal terisi dilewati. Setiap target memakai satu slot dari batas lintas halaman, termasuk jika pengisian gagal. Model lokal, kode dan gambar diproses satu per satu. Batch teks cloud maksimal lima. Coba ulang sekali untuk teks tanpa jawaban valid, kecuali model menolak. Dalam mode isi, hanya ID yang berhasil ditulis dan terbaca kembali yang dihitung satu kali. Verifikasi ini memastikan isi kolom, bukan kebenaran jawaban.
 
 **Alpha 1.** `QuizRunTest.kt` meliputi seluruh contoh Q3. Maksimal lima soal teks per batch cloud. Lokal, media dan kode satu per satu. ID teks yang hilang dicoba ulang sekali. Penolakan eksplisit ditandai untuk ditinjau. Verifikasi akhir halaman memakai `verify_questions`. Hanya mengikuti Berikutnya yang dikenali dari posisi saat ini. Batas awal 10 halaman. Tidak ada klaim bahwa akhir formulir atau penyimpanan server terbukti.
 
@@ -125,6 +133,8 @@ Untuk isian teks, `optionIds` kosong dan `text` wajib. Untuk `needs_review`, kos
 
 ## N. Navigasi cepat
 
+**N5 · Alpha 3.** Jika href tujuan berubah sejak observasi, batalkan klik dan amati halaman lagi. Saat tugas aktif, abaikan pembaruan URL dari callback awal, riwayat dan akhir untuk host terlarang. Redirect lama yang diblokir tidak boleh menandai halaman koreksi yang diizinkan sebagai gagal. Uji Playwright mencakup perubahan href. Redirect WebView memerlukan uji perangkat.
+
 **N4 · Alpha 2.** `BrowserController` mengumpulkan kegagalan frame utama. `NavigationRun` memberi ID lokal pada host dan aksi untuk `core/src/lib.rs`. Tidak ada URL, cookie, kredensial atau isi tugas di JNI. Rust menyimpan status selama satu tugas dan membersihkannya saat berakhir. Dua aksi identik diizinkan. Upaya ketiga menjeda tugas walau diselingi aksi lain. Dua usulan kembali ke alamat terlarang juga memicu jeda.
 
 - Koreksi di HUD atau panel ✨ menerima nama domain tanpa skema, termasuk `.host`. Contoh `buka otakudesu.host bukan otakudesu.cloud`. Pengujian hanya memakai nama sebagai string. Domain tersebut tidak diverifikasi. Koreksi membatalkan inferensi sebelumnya, menaikkan revisi dan memblokir host yang diganti. Pemeriksaan dilakukan sebelum eksekusi dan saat perpindahan WebView.
@@ -180,7 +190,7 @@ Pisahkan trafik situs, pencarian dan inferensi. Jangan beralih dari lokal ke clo
 
 ## V. Validasi dan rilis
 
-**Alpha 2.** Lihat bukti build dan batas pengujian di awal [plan.md](plan.md).
+**Alpha 3.** Lihat bukti build dan batas pengujian di awal [plan.md](plan.md).
 
 **Alpha 1.** 28 tes JVM, dua skrip DOM dan 11 kontrak Playwright. S2, M3, Q4 dan Q5 melengkapi tujuh kasus lama. Tabel di bawah mencatat hasil historis v0.8. Semua kontrak dijalankan tanpa pengecualian pada alpha.
 

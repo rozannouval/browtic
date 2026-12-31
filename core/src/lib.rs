@@ -1,5 +1,7 @@
 //! Network-independent navigation policy. Only per-run integer IDs cross JNI.
 //! The caller owns URL parsing and all actual page operations.
+mod quiz;
+
 use std::collections::{HashMap, HashSet};
 use std::sync::{LazyLock, Mutex};
 
