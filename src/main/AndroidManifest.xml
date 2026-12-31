@@ -8,7 +8,7 @@
         android:maxSdkVersion="28" />
 
     <application
-        android:label="Browtic"
+        android:label="${appLabel}"
         android:theme="@style/Theme.Browtic"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
@@ -40,7 +40,7 @@
             android:name=".Private"
             android:exported="false"
             android:process=":private"
-            android:taskAffinity="id.browtic.mobile.samaran"
+            android:taskAffinity="${applicationId}.samaran"
             android:launchMode="singleTask"
             android:excludeFromRecents="true"
             android:windowSoftInputMode="adjustResize"

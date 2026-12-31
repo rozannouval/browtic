@@ -364,9 +364,9 @@ class LocalLlmEngine(private val context: Context) {
                 val activeEngine = ensureEngineLoaded(cleanId, file)
                 stageLabel = "Prefill…"
 
-                // Safe budget caps so local models never hit "Input token ids are too long" inside 2048 context
-                val safeSys = systemPrompt.take(650)
-                val primaryUser = userPrompt.take(2200)
+                // Never infer from a partial instruction or a truncated set of choices.
+                val safeSys = systemPrompt
+                val primaryUser = userPrompt
                 val primaryMaxOut = maxOutputTokens.coerceIn(96, 512)
 
                 suspend fun runAttempt(promptText: String, maxOut: Int): String {
@@ -445,17 +445,7 @@ class LocalLlmEngine(private val context: Context) {
                 } catch (t: Throwable) {
                     val msg = t.message.orEmpty().lowercase()
                     if (msg.contains("too long") || msg.contains("token") || msg.contains("context")) {
-                        // Auto-shrink retry ONCE before failing
-                        gotFirstToken = false
-                        stageLabel = "Ringkas konteks…"
-                        onTelemetry?.invoke(0, 0.0, System.currentTimeMillis() - startWall, stageLabel)
-                        try {
-                            runAttempt(userPrompt.take(1000), minOf(primaryMaxOut, 200))
-                        } catch (e2: CancellationException) {
-                            throw e2
-                        } catch (t2: Throwable) {
-                            throw IOException("Konteks halaman terlalu panjang untuk model lokal (${t2.message?.take(60) ?: "melebihi batas token"}).")
-                        }
+                        throw IOException("Konteks terlalu panjang untuk model lokal. Perlu tinjauan.")
                     } else {
                         if (t is OutOfMemoryError || t is UnsatisfiedLinkError) releaseInternal()
                         throw IOException("Model lokal gagal memproses (${t.message?.take(60) ?: "kesalahan inferensi"}).")

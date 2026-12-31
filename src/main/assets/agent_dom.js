@@ -47,6 +47,9 @@
 
   // ---------- BRAVE-STYLE COSMETIC AD & STUBBORN OVERLAY CLEANER ----------
   function cleanAds() {
+    const protectedInput = el => el.contains(document.activeElement) ||
+      el.matches('input,select,textarea,[contenteditable]') ||
+      !!el.querySelector('form,input,select,textarea,[contenteditable],[role="dialog"],[role="textbox"]');
     // Never strip fixed overlays on Google Search / AI Overview so Google's interactive AI input stays intact
     if (/(^|\.)google\.(com|co\.id)$/i.test(location.hostname || '')) {
       return { removed: 0 };
@@ -74,6 +77,7 @@
     for (const sel of adSelectors) {
       try {
         document.querySelectorAll(sel).forEach((el) => {
+          if (protectedInput(el)) return;
           el.remove();
           removed++;
         });
@@ -86,7 +90,7 @@
     const adHrefRe = /doubleclick|googlesyndication|popads|popcash|propeller|exoclick|adsterra|highcpm|monetag|bet365|1xbet|slot|casino|judi|shrtfly|ouo\.io|clickadu/i;
 
     for (const el of document.querySelectorAll('div, section, aside')) {
-      if (el.id && el.id.startsWith('__browtic_')) continue;
+      if (protectedInput(el) || (el.id && el.id.startsWith('__browtic_'))) continue;
       if (el.closest('form, [role="dialog"][aria-label*="login" i]')) continue;
       const st = window.getComputedStyle(el);
       if (st.position !== 'fixed' && st.position !== 'absolute') continue;
@@ -107,17 +111,15 @@
       }
     }
 
-    // Restore scrolling if an ad modal locked it
-    if (document.documentElement && document.documentElement.style.overflow === 'hidden') {
-      document.documentElement.style.overflow = '';
-    }
-    if (document.body && document.body.style.overflow === 'hidden') {
-      document.body.style.overflow = '';
+    if (removed && !document.querySelector('[role="dialog"],dialog[open]')) {
+      for (const root of [document.body, document.documentElement]) {
+        if (root && root.style.overflow === 'hidden') root.style.overflow = '';
+      }
     }
     return { removed };
   }
 
-  function detectBlocker(mode, allowLogin) {
+  function detectBlocker(mode) {
     const captchaSelectors = [
       'iframe[src*="captcha" i]',
       'iframe[src*="recaptcha" i]',
@@ -167,8 +169,8 @@
       }
     }
 
-    // Only treat as login wall on short dedicated login pages (never on Google Forms / articles / when user gave login reply)
-    if (!allowLogin && !/docs\.google\.com\/forms/i.test(location.href)) {
+    // Only treat as login wall on short dedicated login pages (never on Google Forms / articles)
+    if (!/docs\.google\.com\/forms/i.test(location.href)) {
       const pwInputs = deepQueryAll('input[type="password"]').filter((el) => {
         if (!isLayoutVisible(el)) return false;
         const r = el.getBoundingClientRect();
@@ -287,7 +289,6 @@
 
   function setNativeValue(el, value) {
     if (el.isContentEditable) {
-      el.focus();
       el.innerText = value;
       try { el.dispatchEvent(new InputEvent('input', { bubbles: true, data: value, inputType: 'insertText' })); }
       catch (_) { el.dispatchEvent(new Event('input', { bubbles: true })); }
@@ -306,9 +307,8 @@
   }
 
   function extractArticle() {
-    cleanAds();
     const blocker = detectBlocker('extract');
-    if (blocker) return { blocker, text: '', title: document.title, url: location.href };
+    if (blocker) return { blocker, text: '', title: document.title, url: publicUrl(location.href) };
 
     const mainCandidates = [
       document.querySelector('article'),
@@ -329,24 +329,42 @@
     const headings = Array.from(clone.querySelectorAll('h1, h2, h3')).map((h) => clean(h.textContent)).filter((t) => t.length > 2 && t.length < 180).slice(0, 20);
     return {
       title: clean(document.title),
-      url: location.href,
+      url: publicUrl(location.href),
       headings,
-      text: clean(clone.innerText || clone.textContent).slice(0, 16000),
+      text: publicText(clone).slice(0, 16000),
       linksCount: document.querySelectorAll('a[href]').length
     };
   }
 
   const DOWNLOAD_HINT_RE = /\.(mp4|mkv|avi|webm|zip|rar|7z|pdf|apk|exe|dmg|iso|mp3|flac|docx?|xlsx?|pptx?)(\?|$|#)|download|unduh|pixeldrain|mega\.nz|gofile|mediafire|drive\.google|krakenfiles|acefile|desudrive|mirror|batch|1080p|720p|480p|360p/i;
 
+  function sensitive(el) {
+    return el.matches('input[type="password"],input[type="email"],input[type="tel"],[autocomplete^="cc-"],[autocomplete*="password"],[autocomplete="username"],[autocomplete="one-time-code"]') ||
+      /password|passwd|sandi|otp|cvv|cardnumber|kartu kredit|username|e-?mail|nomor telepon|\bnim\b/i.test(
+        [el.name, el.id, el.placeholder, el.getAttribute('aria-label')].join(' '));
+  }
+
+  function publicText(el) {
+    const copy = el.cloneNode(true);
+    copy.querySelectorAll('script,style,noscript,input,textarea,select,[contenteditable],[role="textbox"],[hidden]').forEach(n => n.remove());
+    return clean(copy.textContent);
+  }
+
+  function publicUrl(raw) {
+    try {
+      const u = new URL(raw);
+      return /^https?:$/.test(u.protocol) ? u.origin + u.pathname : '';
+    } catch { return ''; }
+  }
+
   function observeDom(p) {
-    const opts = p || {};
-    cleanAds();
-    const blocker = detectBlocker('observe', !!opts.allowLogin);
+    const blocker = detectBlocker('observe');
     deepQueryAll('[data-browtic-id]').forEach((el) => el.removeAttribute('data-browtic-id'));
 
     const interactiveSel = 'a[href], button, input:not([type="hidden"]), textarea, select, [role="button"], [role="link"], [role="tab"], [role="menuitem"], [role="option"], [role="radio"], [role="checkbox"], [contenteditable="true"], [onclick]';
     const raw = deepQueryAll(interactiveSel).filter((el) => {
       if (!isLayoutVisible(el)) return false;
+      if (sensitive(el)) return false;
       if (el.id && el.id.startsWith('__browtic_')) return false;
       const r = el.getBoundingClientRect();
       return r.width >= 10 && r.height >= 10 && !el.disabled;
@@ -364,10 +382,10 @@
       const tag = el.tagName.toLowerCase();
       const type = (el.getAttribute('type') || '').toLowerCase();
       const role = (el.getAttribute('role') || '').toLowerCase();
-      const text = clean(el.innerText || el.value || el.getAttribute('title') || '').slice(0, 80);
+      const text = clean(el.matches('input,textarea,select,[contenteditable],[role="textbox"]') ? '' : publicText(el) || el.getAttribute('title')).slice(0, 80);
       const placeholder = clean(el.getAttribute('placeholder') || '').slice(0, 50);
       const aria = clean(el.getAttribute('aria-label') || '').slice(0, 50);
-      const href = tag === 'a' && el.href ? el.href.slice(0, 200) : '';
+      const href = tag === 'a' && el.href ? publicUrl(el.href).slice(0, 200) : '';
 
       const item = { id, tag };
       if (type) item.type = type;
@@ -386,17 +404,24 @@
     });
 
     return {
-      url: location.href,
+      url: publicUrl(location.href),
       title: clean(document.title),
       readyState: document.readyState,
       scrollY: Math.round(window.scrollY || 0),
       scrollHeight: Math.round(document.documentElement.scrollHeight || 0),
       viewportHeight: Math.round(window.innerHeight || 0),
       blocker,
-      text: clean(document.body ? document.body.innerText : '').slice(0, 1400),
+      text: document.body ? publicText(document.body).slice(0, 1400) : '',
       elements,
       downloadLinks: downloadLinks.slice(0, 20)
     };
+  }
+
+  function isSearch(el) {
+    return !!el && (el.matches('[role="search"]') ||
+      !!el.querySelector('input[type="search"],input[name="q"],input[name="search"]') ||
+      /\b(cari|search)\b/i.test(el.querySelector('button')?.innerText || '')) &&
+      !el.querySelector('input[type="password"],input[type="radio"],textarea,[autocomplete^="cc-"]');
   }
 
   function performAct(p) {
@@ -405,17 +430,23 @@
     if (type === 'scroll') {
       const dir = p.direction || 'down';
       const amt = p.amount || Math.round((window.innerHeight || 600) * 0.8);
-      if (dir === 'top') window.scrollTo({ top: 0, behavior: 'smooth' });
-      else if (dir === 'bottom') window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'smooth' });
-      else if (dir === 'up') window.scrollBy({ top: -amt, behavior: 'smooth' });
-      else window.scrollBy({ top: amt, behavior: 'smooth' });
+      if (dir === 'top') window.scrollTo({ top: 0, behavior: 'instant' });
+      else if (dir === 'bottom') window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' });
+      else if (dir === 'up') window.scrollBy({ top: -amt, behavior: 'instant' });
+      else window.scrollBy({ top: amt, behavior: 'instant' });
       return { ok: true, scrollY: Math.round(window.scrollY || 0) };
     }
+    if (!Number.isInteger(p.id)) return { ok: false };
     const el = deepQueryAll(`[data-browtic-id="${p.id}"]`)[0];
     if (!el) return { ok: false, error: `Elemen ID ${p.id} tidak ditemukan.` };
-    try { el.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (_) {}
+    if (sensitive(el) || el.disabled || !isLayoutVisible(el)) return { ok: false };
+    try { el.scrollIntoView({ behavior: 'instant', block: 'center' }); } catch (_) {}
 
     if (type === 'click') {
+      if ((el.form && el.type === 'submit' && !isSearch(el.form)) ||
+          /^(submit|kirim|bayar|kumpulkan|hapus|delete|checkout|masuk|login)\b/i.test(clean(el.innerText || el.value || el.getAttribute('aria-label')))) {
+        return { ok: false };
+      }
       const label = clean(el.innerText || el.getAttribute('aria-label') || el.value || 'elemen').slice(0, 38);
       highlightElement(el, `Klik: ${label}`);
       if (el.tagName === 'A' && el.getAttribute('target') === '_blank' && p.sameTab !== false) {
@@ -425,8 +456,10 @@
       return { ok: true, clickedText: label, href: el.tagName === 'A' ? el.href : '' };
     }
     if (type === 'type') {
+      if (!el.matches('input[type=text],input:not([type]),input[type=search],textarea,[contenteditable=true]') ||
+          (p.submit && !isSearch(el.closest('form,[role=search]')) && el.type !== 'search')) return { ok: false };
       const txt = String(p.text ?? '');
-      highlightElement(el, `Ketik: ${txt.slice(0, 28)}`);
+      highlightElement(el, 'Mengisi kolom');
       setNativeValue(el, txt);
       if (p.submit) {
         const keyOpts = { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true };
@@ -434,11 +467,11 @@
         el.dispatchEvent(new KeyboardEvent('keyup', keyOpts));
         const form = el.closest('form');
         if (form) {
-          if (typeof form.requestSubmit === 'function') { try { form.requestSubmit(); } catch (_) { form.submit(); } }
-          else form.submit();
+          if (!isSearch(form) || typeof form.requestSubmit !== 'function') return { ok: false };
+          form.requestSubmit();
         }
       }
-      return { ok: true, value: txt };
+      return { ok: p.submit || (el.isContentEditable ? el.innerText : el.value) === txt };
     }
     if (type === 'select') {
       if (el.tagName !== 'SELECT') return { ok: false, error: 'Bukan dropdown select.' };
@@ -569,7 +602,7 @@
     // below <h3> / .M7eMe headings are NEVER dropped!
     const clone = block.cloneNode(true);
     const optTexts = new Set(optionEls.map((o) => clean(o.innerText || o.getAttribute('aria-label') || '')).filter((t) => t.length > 0 && t.length < 220));
-    clone.querySelectorAll('script, style, input, textarea, select, button, [role="radiogroup"], [role="radio"], [role="checkbox"], [role="option"], [hidden], .feedback, .accesshide, .sr-only, .CodeMirror, .monaco-editor, .ace_editor').forEach((n) => n.remove());
+    clone.querySelectorAll('script, style, input, textarea, select, [contenteditable], [role="textbox"], button, [role="radiogroup"], [role="radio"], [role="checkbox"], [role="option"], [hidden], .feedback, .accesshide, .sr-only, .CodeMirror, .monaco-editor, .ace_editor').forEach((n) => n.remove());
     clone.querySelectorAll('label, li, [class*="option" i], [class*="choice" i], [class*="pilihan" i]').forEach((el) => {
       if (el.querySelector('pre, code')) return;
       const t = clean(el.textContent);
@@ -699,10 +732,11 @@
     }
 
     const qs = [];
+    matchedBlocks.sort((a, b) => a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_PRECEDING ? 1 : -1);
     matchedBlocks.forEach((block) => {
-      if (qs.length >= 120) return;
+      if (block.closest('[role="search"]') || Array.from(block.querySelectorAll(controlsSel)).some(sensitive)) return;
       const qId = qs.length + 1;
-      const nativeInputs = Array.from(block.querySelectorAll(controlsSel)).filter((f) => isLayoutVisible(f) && !f.disabled && !f.readOnly);
+      const nativeInputs = Array.from(block.querySelectorAll(controlsSel)).filter((f) => isLayoutVisible(f) && !f.disabled && !f.readOnly && !sensitive(f));
       const ariaOptions = Array.from(block.querySelectorAll('[role="radio"], [role="checkbox"], [role="option"]')).filter(isLayoutVisible);
 
       let type = 'review';
@@ -772,15 +806,18 @@
         }
       }
 
+      if (!promptInfo.text && block.querySelector('img,canvas')) promptInfo.text = '[Gambar]';
       if (!promptInfo.text || promptInfo.text.length < 2 || type === 'review') return;
       block.setAttribute('data-browtic-q', String(qId));
-      const maxLen = promptInfo.hasCode ? 2200 : 900;
+      const media = mediaIn(block, optElsFor(block, qId)).map(({owner, node}) => ({
+        owner, label: clean(node.getAttribute('alt')), width: node.naturalWidth || node.width || 0
+      }));
       qs.push({
         id: qId,
-        question: promptInfo.text.slice(0, maxLen),
+        question: promptInfo.text,
         type,
-        options: options.map((o) => o.slice(0, 220)),
-        hasMedia: promptInfo.hasMedia,
+        options, media,
+        hasMedia: media.length > 0 || promptInfo.hasMedia,
         hasCode: !!promptInfo.hasCode,
         answered
       });
@@ -815,7 +852,7 @@
       return /\b(next|berikutnya|selanjutnya|soal berikut)\b/i.test(txt) &&
         !/submit|kirim|selesai|finish|prev|sebelumnya|kembali|back/i.test(txt);
     });
-    if (nextBtn) nextBtn.setAttribute('data-browtic-next', '1');
+    if (nextBtn && !isFinalControl(nextBtn)) nextBtn.setAttribute('data-browtic-next', '1');
 
     // Strip URL fragments so ?page=1#top and ?page=1 are never treated as different pages
     const cleanLinks = links.map((l) => l.split('#')[0]);
@@ -824,119 +861,151 @@
     return {
       qs,
       links: uniqueLinks.slice(0, 30),
-      hasNextButton: !!nextBtn,
+      hasNextButton: !!nextBtn && !isFinalControl(nextBtn),
       hasSubmitButton: !!findSubmitButton(),
-      url: location.href,
+      url: publicUrl(location.href),
       title: clean(document.title)
     };
   }
 
-  function fillQuestions(payloadObj) {
-    const answers = Array.isArray(payloadObj) ? payloadObj : (payloadObj.answers || []);
-    const allowSubmit = !!(payloadObj && payloadObj.allowSubmit === true);
-    let filled = 0;
+  function optElsFor(block, id) {
+    return Array.from(block.querySelectorAll(`[data-browtic-opt^="${id}-"]`));
+  }
 
-    for (const a of answers) {
-      if (!a || a.skip) continue;
-      const qId = a.id;
-      const block = document.querySelector(`[data-browtic-q="${qId}"]`);
-      if (!block) continue;
+  function mediaIn(block, controls) {
+    return Array.from(block.querySelectorAll('img,canvas')).map(node => {
+      const index = controls.findIndex(el => el.contains(node) ||
+        Array.from(el.labels || []).some(label => label.contains(node)));
+      return { node, owner: index < 0 ? 'question' : 'option-' + (index + 1) };
+    });
+  }
 
-      const optEls = Array.from(block.querySelectorAll(`[data-browtic-opt^="${qId}-"]`));
-      if (!optEls.length) continue;
+  function targetFor(id) {
+    if (!Number.isInteger(id)) return null;
+    return deepQueryAll(`[data-browtic-q="${id}"]`)[0];
+  }
 
-      const first = optEls[0];
-      const tag = first.tagName;
+  // Only elements inside the requested question. Never capture the whole tab.
+  function mediaFor(id) {
+    const block = targetFor(id);
+    if (!block) return { images: [] };
+    const items = mediaIn(block, optElsFor(block, id));
+    if (items.length > 8) return { images: [] };
+    const images = [];
+    let total = 0;
+    for (const {node, owner} of items) {
+      try {
+        const w = node.naturalWidth ?? node.width, h = node.naturalHeight ?? node.height;
+        if (!w || !h) return { images: [] };
+        const canvas = document.createElement('canvas');
+        const ratio = Math.min(1, 1600 / Math.max(w, h));
+        canvas.width = Math.max(1, Math.round(w * ratio));
+        canvas.height = Math.max(1, Math.round(h * ratio));
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = 'white';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(node, 0, 0, canvas.width, canvas.height);
+        const jpeg = canvas.toDataURL('image/jpeg', 0.92).split(',')[1];
+        if (!jpeg || (total += jpeg.length) > 3000000) return { images: [] };
+        images.push({ owner, jpeg });
+      } catch { return { images: [] }; }
+    }
+    return { images };
+  }
 
-      if (tag === 'SELECT') {
-        const pick = Array.isArray(a.choices) ? a.choices[0] : null;
-        if (Number.isInteger(pick) && pick >= 1 && pick <= first.options.length) {
-          if (!first.options[pick - 1].disabled) {
-            first.selectedIndex = pick - 1;
-            first.dispatchEvent(new Event('input', { bubbles: true }));
-            first.dispatchEvent(new Event('change', { bubbles: true }));
-            highlightElement(block, `Soal #${qId} dipilih`);
-            filled++;
-          }
-        }
-        continue;
+  function selected(el) {
+    return !!el.checked || el.getAttribute('aria-checked') === 'true' ||
+      el.getAttribute('aria-selected') === 'true';
+  }
+
+  function matchesAnswer(answer, write) {
+    const block = targetFor(answer.id);
+    if (!block || !isLayoutVisible(block)) return false;
+    const controls = optElsFor(block, answer.id);
+    const first = controls[0];
+    if (!first || controls.some(el => el.disabled || el.readOnly || sensitive(el) ||
+      el.getAttribute('aria-disabled') === 'true')) return false;
+    if (write && block.contains(document.activeElement)) return false;
+    const picks = answer.choices || [];
+    if (first.tagName === 'SELECT') {
+      const opt = first.options[picks[0] - 1];
+      if (picks.length !== 1 || !opt || opt.disabled || !opt.value) return false;
+      if (write) {
+        if (first.selectedIndex > 0 && first.value) return false;
+        first.selectedIndex = picks[0] - 1;
+        first.dispatchEvent(new Event('input', { bubbles: true }));
+        first.dispatchEvent(new Event('change', { bubbles: true }));
       }
-
-      if (tag === 'TEXTAREA' || (tag === 'INPUT' && !['radio', 'checkbox'].includes(first.type)) || first.isContentEditable) {
-        const txt = String(a.text ?? '').trim();
-        if (!txt) continue;
-        const cur = first.isContentEditable ? clean(first.innerText) : clean(first.value);
-        if (!cur) {
-          try { first.scrollIntoView({ behavior: 'auto', block: 'nearest' }); } catch (_) {}
-          setNativeValue(first, txt);
-          highlightElement(block, `Soal #${qId} diisi`);
-          filled++;
-        }
-        continue;
-      }
-
-      // Radio / Checkbox / Google Forms ARIA / Custom Cards
-      const picks = Array.isArray(a.choices) ? a.choices.filter((n) => Number.isInteger(n) && n >= 1 && n <= optEls.length) : [];
-      if (!picks.length) continue;
-
-      let touched = false;
+      return first.isConnected && first.selectedIndex === picks[0] - 1;
+    }
+    if (first.tagName === 'TEXTAREA' || first.isContentEditable ||
+        (first.tagName === 'INPUT' && !['radio', 'checkbox'].includes(first.type))) {
+      const text = String(answer.text ?? '').trim();
+      const read = () => (first.isContentEditable ? first.innerText : first.value).trim();
+      if (!text || (write && read())) return false;
+      if (write) setNativeValue(first, text);
+      return first.isConnected && read() === text && first.validity?.valid !== false;
+    }
+    if (!Array.isArray(picks) || !picks.length || new Set(picks).size !== picks.length ||
+        picks.some(n => !Number.isInteger(n) || n < 1 || n > controls.length)) return false;
+    if (picks.length > 1 && !first.matches('[type=checkbox],[role=checkbox]')) return false;
+    if (write) {
+      if (controls.some(selected)) return false;
       for (const n of picks) {
-        const target = optEls[n - 1];
-        if (!target) continue;
-        if (target.tagName === 'INPUT' && (target.type === 'radio' || target.type === 'checkbox')) {
-          if (!target.checked) {
-            try { target.scrollIntoView({ behavior: 'auto', block: 'nearest' }); } catch (_) {}
-            const clickTarget = (target.labels && target.labels[0]) || target;
-            dispatchRealClick(clickTarget);
-            if (!target.checked) {
-              target.checked = true;
-              target.dispatchEvent(new Event('input', { bubbles: true }));
-              target.dispatchEvent(new Event('change', { bubbles: true }));
-            }
-            touched = true;
-          }
-        } else {
-          const alreadySelected = target.getAttribute('aria-checked') === 'true' || target.getAttribute('aria-selected') === 'true';
-          if (!alreadySelected) {
-            try { target.scrollIntoView({ behavior: 'auto', block: 'nearest' }); } catch (_) {}
-            dispatchRealClick(target);
-            touched = true;
-          }
-        }
-      }
-      if (touched) {
-        highlightElement(block, `Soal #${qId} dipilih`);
-        filled++;
+        const el = controls[n - 1];
+        if (!el.isConnected) return false;
+        el.click();
       }
     }
+    return controls.every((el, i) => el.isConnected && selected(el) === picks.includes(i + 1));
+  }
 
-    let submitted = false;
-    if (allowSubmit) {
-      const submitBtn = findSubmitButton();
-      if (submitBtn) {
-        highlightElement(submitBtn, 'Mengirim jawaban…');
-        dispatchRealClick(submitBtn);
-        submitted = true;
-      }
+  function fillQuestions(payloadObj, write = true) {
+    const answers = Array.isArray(payloadObj) ? payloadObj : (payloadObj.answers || []);
+    const verified = [];
+    for (const a of answers) {
+      if (a && !a.skip && !verified.includes(a.id) && matchesAnswer(a, write)) verified.push(a.id);
     }
+    return { filled: verified.length, verified, submitted: false, allowSubmit: false };
+  }
 
-    return { filled, submitted, allowSubmit };
+  function isFinalControl(el) {
+    return el.disabled || el.getAttribute('aria-disabled') === 'true' ||
+      (el.form && el.type === 'submit') ||
+      /submit|kirim|finish|selesai|kumpulkan|logout|delete/i.test(
+        [el.innerText, el.value, el.getAttribute('aria-label'), el.href].join(' ')) ||
+      (el.href && new URL(el.href).origin !== location.origin);
   }
 
   function clickNextButton() {
     const btn = document.querySelector('[data-browtic-next="1"]');
-    if (!btn || !isLayoutVisible(btn)) return { ok: false };
-    highlightElement(btn, 'Berikutnya');
-    dispatchRealClick(btn);
+    if (!btn || !isLayoutVisible(btn) || isFinalControl(btn)) return { ok: false };
+    btn.click();
     return { ok: true };
   }
 
+  function stamp() {
+    return [performance.timeOrigin, document.body?.childElementCount, document.body?.textContent.length,
+      document.querySelectorAll('a,button,input').length, window.scrollY].join('|');
+  }
+
   switch (action) {
+    case 'ready': return { state: document.readyState };
     case 'clean_ads': return cleanAds();
     case 'extract': return extractArticle();
     case 'observe': return observeDom(payload || {});
-    case 'act': return performAct(payload || {});
+    case 'act': {
+      const before = stamp();
+      return { ...performAct(payload || {}), before };
+    }
+    case 'changed': return { changed: stamp() !== payload.before };
+    case 'detect_questions': return {
+      found: !document.querySelector('input[type=password]') &&
+        !!document.querySelector('.question,.que,[role=radiogroup],input[type=radio],fieldset legend,[role=listitem] [role=textbox],.quiz-question')
+    };
     case 'scan_questions': return scanQuestions();
+    case 'question_media': return mediaFor(payload.id);
+    case 'verify_questions': return fillQuestions(payload, false);
     case 'fill_questions': return fillQuestions(payload || {});
     case 'click_next': return clickNextButton();
     case 'clear_visuals': return clearVisuals();

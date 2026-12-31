@@ -1,0 +1,190 @@
+const { test, expect } = require('@playwright/test');
+const { readFileSync } = require('node:fs');
+const { join } = require('node:path');
+const { z } = require('zod');
+
+const bridge = readFileSync(join(__dirname, '../src/main/assets/agent_dom.js'), 'utf8');
+const scanSchema = z.object({
+  qs: z.array(z.object({
+    id: z.int().positive(),
+    question: z.string().min(1),
+    options: z.array(z.string()),
+    hasMedia: z.boolean(),
+    answered: z.boolean(),
+  })),
+  hasNextButton: z.boolean(),
+});
+
+function call(page, action, payload = {}) {
+  return page.evaluate('(' + bridge + ')(' + JSON.stringify(action) + ',' + JSON.stringify(payload) + ')');
+}
+
+async function scan(page) {
+  return scanSchema.parse(await call(page, 'scan_questions'));
+}
+
+test.beforeEach(async ({ page }) => {
+  await page.route('**/*', route => route.abort());
+});
+
+test('U1 | observe preserves the focused search field and typed text', async ({ page }) => {
+  await page.setContent(`
+    <div style="position:fixed;inset:0;z-index:1000">
+      <form role="search" style="background:white;padding:24px">
+        <input type="search" aria-label="Cari buku">
+      </form>
+    </div>`);
+  const field = page.getByRole('searchbox', { name: 'Cari buku' });
+  await field.fill('matematika');
+  await expect(field).toBeFocused();
+  await call(page, 'observe');
+  const active = await page.evaluate(() => document.activeElement.value);
+  expect(active).toBe('matematika');
+});
+
+test('Q1 | rejected answers never count as filled', async ({ page }) => {
+  await page.setContent(`
+    <div class="question"><h3>Pilih B</h3><div role="radiogroup">
+      <div role="radio" aria-checked="false">A</div>
+      <div role="radio" aria-checked="false">B</div>
+    </div></div>
+    <div class="question"><h3>Nama planet kita</h3>
+      <input type="text" oninput="this.value=''">
+    </div>`);
+  const { qs } = await scan(page);
+  expect(qs).toHaveLength(2);
+  const result = await call(page, 'fill_questions', {
+    answers: [{ id: qs[0].id, choices: [2] }, { id: qs[1].id, text: 'Bumi' }],
+    allowSubmit: false,
+  });
+  expect(result.submitted).toBe(false);
+  await expect(page.getByRole('radio', { name: 'B' })).toHaveAttribute('aria-checked', 'false');
+  await expect(page.getByRole('textbox')).toHaveValue('');
+  expect(result.filled).toBe(0);
+});
+
+test('M1 | images in answer options are detected', async ({ page }) => {
+  const image = color => 'data:image/svg+xml,' + encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48"><rect width="48" height="48" fill="${color}"/></svg>`
+  );
+  await page.setContent(`
+    <div role="listitem"><h3>Pilih warna biru</h3><div role="radiogroup">
+      <div role="radio" aria-checked="false">A<img alt="Pilihan A" src="${image('blue')}"></div>
+      <div role="radio" aria-checked="false">B<img alt="Pilihan B" src="${image('red')}"></div>
+    </div></div>`);
+  const { qs } = await scan(page);
+  expect(qs).toHaveLength(1);
+  expect(qs[0].options).toHaveLength(2);
+  expect(await page.locator('img').evaluateAll(images => images.map(i => i.naturalWidth))).toEqual([48, 48]);
+  expect(qs[0].hasMedia).toBe(true);
+});
+
+test('M2 | the final instruction survives a long non-code question', async ({ page }) => {
+  const tail = 'Pilih jawaban yang SALAH.';
+  await page.setContent(`<fieldset><legend>${'Teks pendukung. '.repeat(65)}${tail}</legend>
+    <input type="text"></fieldset>`);
+  const { qs } = await scan(page);
+  expect(qs).toHaveLength(1);
+  expect(qs[0].question).toContain('Teks pendukung.');
+  expect(qs[0].question).toContain(tail);
+});
+
+test('S1 | raw observations omit password values even after login handoff', async ({ page }) => {
+  const marker = 'SYNTHETIC_ONLY_38';
+  await page.setContent(`<input type="password" aria-label="Kata sandi" value="${marker}">
+    <button>Lanjut</button>`);
+  const observation = await call(page, 'observe', { allowLogin: true });
+  expect(observation.elements.some(e => e.text === 'Lanjut')).toBe(true);
+  expect(JSON.stringify(observation)).not.toContain(marker);
+});
+
+test('Q2 | prefilled answers and Next on a page with unchanged URL', async ({ page }) => {
+  await page.setContent(`
+    <fieldset><legend>Planet pertama</legend><input type="text" value="Merkurius"></fieldset>
+    <button onclick="document.querySelector('legend').textContent='Planet kedua';
+      document.querySelector('input').value=''; this.disabled=true">Berikutnya</button>`);
+  const first = await scan(page);
+  expect(first.qs.map(q => q.answered)).toEqual([true]);
+  expect(first.hasNextButton).toBe(true);
+  const url = page.url();
+  expect((await call(page, 'click_next')).ok).toBe(true);
+  expect(page.url()).toBe(url);
+  const second = await scan(page);
+  expect(second.qs[0]).toMatchObject({ question: 'Planet kedua', answered: false });
+  expect(second.hasNextButton).toBe(false);
+});
+
+test('N1 | reject a stale action when the target has disappeared', async ({ page }) => {
+  await page.setContent('<button>Dokumentasi</button>');
+  const button = page.getByRole('button', { name: 'Dokumentasi' });
+  await expect(page.locator('body')).toMatchAriaSnapshot('- button "Dokumentasi"');
+  const observation = await call(page, 'observe');
+  const target = observation.elements.find(e => e.text === 'Dokumentasi');
+  expect(target).toBeDefined();
+  await button.evaluate(el => el.remove());
+  const result = await call(page, 'act', { type: 'click', id: target.id });
+  expect(result.ok).toBe(false);
+});
+
+test('Q4 | later reset, manual edits and old auto-submit preference', async ({ page }) => {
+  await page.setContent(`<form onsubmit="window.sent=true;return false">
+    <fieldset><legend>Bilangan prima</legend><input type="text"></fieldset>
+    <button type="submit">Kirim</button></form>`);
+  expect((await call(page, 'detect_questions')).found).toBe(true);
+  await scan(page);
+  const payload = { answers: [{ id: 1, text: '13' }], allowSubmit: true };
+  expect(await call(page, 'fill_questions', payload)).toMatchObject({ verified: [1], submitted: false });
+  await page.locator('input').fill('17');
+  expect((await call(page, 'verify_questions', payload)).verified).toEqual([]);
+  expect((await call(page, 'fill_questions', payload)).verified).toEqual([]);
+  await expect(page.locator('input')).toHaveValue('17');
+  expect(await page.evaluate(() => window.sent)).toBeUndefined();
+});
+
+test('M3 | question and option crops stay labelled and isolated', async ({ page }) => {
+  await page.setContent(`<canvas></canvas><fieldset><legend>Gambar mana?</legend><canvas></canvas>
+    <label><input type="radio" name="x">A<canvas></canvas></label>
+    <label><input type="radio" name="x">B<canvas></canvas></label></fieldset>`);
+  await scan(page);
+  const { images } = await call(page, 'question_media', { id: 1 });
+  expect(images.map(i => i.owner)).toEqual(['question', 'option-1', 'option-2']);
+  expect(images.every(i => i.jpeg.startsWith('/9j/'))).toBe(true);
+});
+
+test('S2 | a model cannot submit an ordinary form or enter an OTP', async ({ page }) => {
+  await page.setContent(`<form onsubmit="window.sent=true;return false"><input autocomplete="one-time-code">
+    <textarea>PRIVATE_VALUE</textarea><button type="submit">Kirim</button></form>`);
+  const result = await call(page, 'observe');
+  expect(JSON.stringify(result)).not.toContain('PRIVATE_VALUE');
+  expect(result.elements.some(e => e.tag === 'input')).toBe(false);
+  const send = result.elements.find(e => e.tag === 'button');
+  expect((await call(page, 'act', { type: 'click', id: send.id })).ok).toBe(false);
+  expect(await page.evaluate(() => window.sent)).toBeUndefined();
+});
+
+test('Q5 | packaged demo reads back both answers in the original tab', async ({ page }) => {
+  await page.route('https://demo.invalid/**', route => {
+    const name = new URL(route.request().url()).searchParams.get('page') === '2' ? 'two' : 'one';
+    return route.fulfill({ contentType: 'text/html; charset=utf-8',
+      body: readFileSync(join(__dirname, '../src/main/assets', name + '.html'), 'utf8') });
+  });
+  await page.goto('https://demo.invalid/?page=1');
+  for (const [i, answer] of [{ id: 1, choices: [2] }, { id: 1, text: '36' }].entries()) {
+    expect((await call(page, 'detect_questions')).found).toBe(true);
+    const before = await scan(page);
+    expect(before.hasNextButton).toBe(i === 0);
+    expect(before.qs[0].answered).toBe(false);
+    const payload = { answers: [answer] };
+    expect((await call(page, 'fill_questions', payload)).verified).toEqual([1]);
+    const after = await scan(page);
+    expect(after.qs[0]).toEqual({ ...before.qs[0], answered: true });
+    expect((await call(page, 'verify_questions', payload)).verified).toEqual([1]);
+    if (i === 0) {
+      await expect(page.getByLabel('Tokyo')).toBeChecked();
+      await Promise.all([page.waitForURL('**/?page=2'), call(page, 'click_next')]);
+    } else {
+      await expect(page.getByPlaceholder('Jawaban')).toHaveValue('36');
+    }
+  }
+  expect(page.context().pages()).toHaveLength(1);
+});

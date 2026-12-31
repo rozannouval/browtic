@@ -11,8 +11,9 @@ android {
         applicationId 'id.browtic.mobile'
         minSdk 28
         targetSdk 36
-        versionCode 9
-        versionName '0.8.0'
+        versionCode 10
+        versionName '0.9.0'
+        manifestPlaceholders = [appLabel: 'Browtic']
         ndk {
             if (project.hasProperty('includeX86')) {
                 abiFilters 'arm64-v8a', 'x86_64'
@@ -23,6 +24,11 @@ android {
     }
 
     buildTypes {
+        debug {
+            applicationIdSuffix '.preview'
+            versionNameSuffix '-alpha.1'
+            manifestPlaceholders = [appLabel: 'Browtic Preview']
+        }
         release {
             minifyEnabled true
             shrinkResources true

@@ -299,7 +299,7 @@ fun AgentHudOverlay(
                                         Box(modifier = Modifier.weight(1f)) {
                                             if (replyText.isEmpty()) {
                                                 Text(
-                                                    "Balas ke AI (mis. buka LMS & isi login…)",
+                                                    "Beri arahan tanpa data login",
                                                     style = MaterialTheme.typography.bodyMedium,
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                     maxLines = 1,

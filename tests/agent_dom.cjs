@@ -59,7 +59,7 @@ const fs = require('fs');
     await callDom('act', { type: 'click', id: obs2.downloadLinks[0].id });
     assert.equal(await page.evaluate(() => window.clickedEp), true);
 
-    // 4. Login wall vs allowLogin=true after user replies with credentials/instructions
+    // 4. A legacy reply flag can never authorize login
     await page.setContent(`
       <form style="padding:20px;">
         <h2>LMS STMIK Login</h2>
@@ -71,10 +71,10 @@ const fs = require('fs');
     const blockedObs = await callDom('observe', { allowLogin: false });
     assert(blockedObs.blocker && blockedObs.blocker.type === 'login', 'Must pause on login wall before user reply');
     const allowedObs = await callDom('observe', { allowLogin: true });
-    assert.equal(allowedObs.blocker, null, 'Must allow login actions once user replied with credentials');
-    assert(allowedObs.elements.some((e) => e.type === 'password'), 'Must expose password input id for filling');
+    assert.equal(allowedObs.blocker.type, 'login');
+    assert(!allowedObs.elements.some(e => e.type === 'password'), 'Never expose a password input to a model');
 
-    console.log('PASS agent_dom.cjs: hidden login fix, stubborn ad overlay cleaner & scroll unlock, autopilot download flow, allowLogin reply flow');
+    console.log('PASS agent_dom.cjs: hidden login fix, stubborn ad overlay cleaner & scroll unlock, autopilot download flow, manual login boundary');
   } finally {
     await browser.close();
   }

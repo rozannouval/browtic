@@ -90,16 +90,7 @@ class ModelStore(
     fun get(id: String): ModelConfig? = entries[id]
 
     fun hasModelForRole(settings: BrowserSettings, role: Int): Boolean {
-        val primaryId = settings.primaryModelFor(role)
-        val backupIds = settings.backupsFor(role)
-        if (entries.containsKey(primaryId) || backupIds.any { entries.containsKey(it) }) return true
-        val local = localEngine
-        if (local != null) {
-            if (LocalModelCatalog.isLocalModelId(primaryId) && local.isDownloaded(primaryId)) return true
-            if (backupIds.any { LocalModelCatalog.isLocalModelId(it) && local.isDownloaded(it) }) return true
-            if (local.downloadedModelConfigs().isNotEmpty()) return true
-        }
-        return entries.isNotEmpty()
+        return candidatesForRole(settings, role).isNotEmpty()
     }
 
     fun listAllSelectableModels(): List<ModelConfig> =
@@ -203,8 +194,11 @@ class ModelStore(
                 if (none { ex -> ex.id == candidate.id }) add(candidate)
             }
         }
-        // Fallback smoothly to any other configured cloud or downloaded offline model
-        if (isEmpty()) all.firstOrNull()?.let { add(it) }
+        val primary = settings.primaryModelFor(role)
+        if (primary.isBlank() && isEmpty()) all.firstOrNull { LocalModelCatalog.isLocalModelId(it.id) }?.let { add(it) }
+        if (LocalModelCatalog.isLocalModelId(primary) || firstOrNull()?.let { LocalModelCatalog.isLocalModelId(it.id) } == true) {
+            removeAll { !LocalModelCatalog.isLocalModelId(it.id) }
+        }
     }
 
     suspend fun chatCompletion(

@@ -539,7 +539,7 @@ private fun AgentSettingsView(
         }
 
         ExpressiveSectionTitle("Eksekusi & Kuis")
-        ExpressiveGroupedColumn(itemCount = 3) { idx, shape ->
+        ExpressiveGroupedColumn(itemCount = 2) { idx, shape ->
             when (idx) {
                 0 -> ExpressiveSwitchRow(
                     title = "Tampilkan proses AI",
@@ -553,12 +553,6 @@ private fun AgentSettingsView(
                     checked = settings.autoFillQuiz,
                     shape = shape
                 ) { v -> onUpdateSettings { it.copy(autoFillQuiz = v) } }
-                else -> ExpressiveSwitchRow(
-                    title = "Kirim / Submit otomatis",
-                    icon = Icons.Rounded.Send,
-                    checked = settings.autoSubmit,
-                    shape = shape
-                ) { v -> onUpdateSettings { it.copy(autoSubmit = v) } }
             }
         }
 

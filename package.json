@@ -2,9 +2,14 @@
   "name": "browtic-ui",
   "private": true,
   "scripts": {
-    "test": "node tests/questions.cjs && node tests/agent_dom.cjs"
+    "test": "node tests/questions.cjs && node tests/agent_dom.cjs && npm run test:baseline",
+    "test:baseline": "playwright test -c tests/playwright.config.cjs --project=baseline",
+    "test:target": "playwright test -c tests/playwright.config.cjs --project=target",
+    "brief": "node tools/brief.cjs"
   },
   "devDependencies": {
-    "playwright-core": "1.65.2"
+    "@playwright/test": "1.65.2",
+    "playwright-core": "1.65.2",
+    "zod": "4.6.7"
   }
 }

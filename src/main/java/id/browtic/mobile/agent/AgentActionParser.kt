@@ -100,6 +100,18 @@ object AgentActionParser {
         }
     }
 
+    fun routePrompt(prompt: String, hasOpenPage: Boolean, turbo: Boolean): PromptClassification {
+        val result = classifyPrompt(prompt, hasOpenPage)
+        return if (turbo && result.kind == AgentTaskKind.CHAT) result.copy(kind = AgentTaskKind.AUTOPILOT)
+        else result
+    }
+
+    fun directAddress(goal: String): String? {
+        val target = goal.trim().replaceFirst(Regex("""(?i)^(?:(?:tolong|please)\s+)?(?:buka|open|kunjungi|go to)\s+"""), "")
+        if (!Regex("""(?i)(?:https://)?(?:[a-z0-9-]+\.)+[a-z]{2,63}(?:[/?#][^\s]*)?""").matches(target)) return null
+        return if (target.startsWith("https://", true)) target else "https://$target"
+    }
+
     fun classifyPrompt(prompt: String, hasOpenPage: Boolean): PromptClassification {
         val trimmed = prompt.trim()
         val lower = trimmed.lowercase(Locale.ROOT)

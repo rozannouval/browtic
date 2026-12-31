@@ -48,6 +48,9 @@ import id.browtic.mobile.browser.BrowserController
 import id.browtic.mobile.data.AutopilotMode
 import id.browtic.mobile.data.ModelConfig
 import id.browtic.mobile.ui.components.AgentHudOverlay
+import id.browtic.mobile.ui.components.QuizBar
+import id.browtic.mobile.ui.components.QuizOptionsSheet
+import id.browtic.mobile.agent.QuizOptions
 import id.browtic.mobile.ui.components.AutopilotApprovalDialog
 import id.browtic.mobile.ui.components.BrowserOverflowMenu
 import id.browtic.mobile.ui.components.BrowserTopBar
@@ -124,6 +127,30 @@ fun BrowticApp(
 
     val activeTab = browserState.activeTab ?: return
     val currentSession = agentState.sessions[activeTab.id]
+    var showQuiz by remember(activeTab.id, activeTab.url) { mutableStateOf(false) }
+    var quizSheet by remember(activeTab.id, activeTab.url) { mutableStateOf(false) }
+    var quizOptions by remember(activeTab.id, activeTab.url) { mutableStateOf(QuizOptions()) }
+    val provider = if (activeTab.url.startsWith("https://demo.invalid/")) "Demo lokal" else agent.quizProvider()
+    var approved by remember(activeTab.id, activeTab.url, provider) { mutableStateOf(false) }
+    LaunchedEffect(activeTab.id, activeTab.url, activeTab.isLoading, browserState.isIncognito, currentSession == null) {
+        if (activeTab.url.isEmpty() || browserState.isIncognito || activeTab.isLoading || currentSession != null) return@LaunchedEffect
+        for (wait in listOf(0L, 350L, 1100L, 2500L)) {
+            kotlinx.coroutines.delay(wait)
+            showQuiz = agent.hasQuestions(activeTab.id)
+            if (showQuiz) break
+        }
+    }
+    if (quizSheet && !browserState.isIncognito) {
+        QuizOptionsSheet(quizOptions, provider, browserState.settings.autoFillQuiz, { quizSheet = false }) { options, start ->
+            quizOptions = options
+            quizSheet = false
+            showQuiz = true
+            if (start) {
+                approved = true
+                agent.startSolveQuiz(activeTab.id, options = options)
+            }
+        }
+    }
     val snackbarHost = remember { SnackbarHostState() }
 
     LaunchedEffect(browserState.toastMessage) {
@@ -229,7 +256,7 @@ fun BrowticApp(
                             onNewPrivateTab = onOpenPrivate,
                             onGroupTab = { groupDialogOpen = true },
                             onOpenAiPrompt = { overlay = AppOverlay.Address(aiMode = true) },
-                            onSolveQuiz = { agent.startSolveQuiz(activeTab.id) },
+                            onSolveQuiz = { quizSheet = true },
                             onSummarize = { agent.startSummarize(activeTab.id) },
                             onOpenChat = { overlay = AppOverlay.Results },
                             onFindInPage = { browser.openFindInPage() },
@@ -247,6 +274,14 @@ fun BrowticApp(
                     }
                 )
 
+                if (showQuiz && !browserState.isIncognito && !browserState.findInPageActive) {
+                    QuizBar(quizOptions, provider, browserState.settings.autoFillQuiz, currentSession != null,
+                        onStart = {
+                            if (!approved && provider.startsWith("Cloud")) quizSheet = true
+                            else agent.startSolveQuiz(activeTab.id, options = quizOptions)
+                        },
+                        onOptions = { quizSheet = true })
+                }
                 Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                     AndroidView(
                         factory = { ctx ->
@@ -400,7 +435,7 @@ fun BrowticApp(
                         onBack = { overlay = AppOverlay.None },
                         onSendPrompt = { agent.sendChatFollowUp(it) },
                         onSummarizeCurrent = { agent.startSummarize(activeTab.id) },
-                        onSolveCurrent = { overlay = AppOverlay.None; agent.startSolveQuiz(activeTab.id) },
+                        onSolveCurrent = { overlay = AppOverlay.None; quizSheet = true },
                         onOpenUrl = { url -> browser.addTab(url, select = true); overlay = AppOverlay.None },
                         onClearAll = { agent.clearReports() },
                         onCopied = { browser.showToast("Disalin ke clipboard") }

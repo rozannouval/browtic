@@ -15,6 +15,8 @@ import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -92,7 +94,12 @@ class AgentOrchestrator(
         learnUserLanguage(clean)
 
         val tab = browser.getTabById(targetTabId) ?: return
-        val cls = AgentActionParser.classifyPrompt(clean, hasOpenPage = tab.url.isNotEmpty())
+        val direct = AgentActionParser.directAddress(clean)
+        if (direct != null && BrowserController.isSafeWebUrl(direct)) {
+            browser.loadUrlInTab(tab, direct)
+            return
+        }
+        val cls = AgentActionParser.routePrompt(clean, tab.url.isNotEmpty(), browser.state.value.settings.autopilotMode.id == "TURBO")
         val isDemo = cls.kind != AgentTaskKind.AUTOPILOT && cls.kind != AgentTaskKind.MULTI_RESEARCH && tab.url.startsWith("https://demo.invalid/")
         val role = roleFor(cls.kind)
 
@@ -267,11 +274,24 @@ class AgentOrchestrator(
         jobs[tabId] = job
     }
 
-    /**
-     * High-accuracy batched quiz solver supporting 50–120 questions across Google Forms,
-     * Moodle, CBT tables, React/Vue custom cards, and standard HTML forms.
-     */
-    fun startSolveQuiz(tabId: Int = browser.state.value.activeTabId, instruction: String = "Kerjakan semua soal dengan teliti.") {
+    suspend fun hasQuestions(tabId: Int): Boolean {
+        if (browser.isIncognito) return false
+        val tab = browser.getTabById(tabId) ?: return false
+        return evalDom(tab, "detect_questions", JSONObject())?.optBoolean("found") == true
+    }
+
+    fun quizProvider(): String {
+        val config = browser.modelStore.candidatesForRole(browser.state.value.settings, 2).firstOrNull()
+            ?: return "Pilih model"
+        return if (LocalModelCatalog.isLocalModelId(config.id)) "Lokal" else "Cloud · ${config.name}"
+    }
+
+    fun startSolveQuiz(
+        tabId: Int = browser.state.value.activeTabId,
+        instruction: String = "Kerjakan soal kosong sesuai cakupan.",
+        options: QuizOptions = QuizOptions()
+    ) {
+        if (jobs[tabId]?.isActive == true) return
         if (browser.isIncognito) {
             browser.showToast("Mode AI dinonaktifkan di tab samaran.")
             return
@@ -293,267 +313,87 @@ class AgentOrchestrator(
         val assistantId = appendAssistantPlaceholder(AgentTaskKind.SOLVE_QUIZ, "Memindai semua soal di halaman…")
         val settings = browser.state.value.settings
 
-        val job = scope.launch {
-            val visitedUrls = mutableSetOf<String>()
-            val seenFingerprints = mutableSetOf<String>()
-            val queue = ArrayDeque<String>()
-            var currentTab = tab
-            var pageCount = 0
-            var totalFilled = 0
-            var totalQuestions = 0
-            val transcript = StringBuilder()
-
-            try {
-                while (pageCount < settings.maxQuizPages && currentTab.alive) {
-                    val normUrl = AgentActionParser.normalizeQuizUrl(currentTab.url)
-                    visitedUrls.add(normUrl)
-                    pageCount++
-                    updateSession(currentTab.id, currentTab.title, AgentTaskKind.SOLVE_QUIZ, "Memindai halaman $pageCount…", pageCount, settings.maxQuizPages)
-
-                    var scanDoc: JSONObject? = null
-                    repeat(3) { attempt ->
-                        scanDoc = evalDom(currentTab, "scan_questions", JSONObject())
-                        if (scanDoc?.optJSONObject("blocker") != null) return@repeat
-                        if ((scanDoc?.optJSONArray("qs")?.length() ?: 0) > 0) return@repeat
-                        if (attempt < 2) delay(400)
-                    }
-
-                    val blocker = scanDoc?.optJSONObject("blocker")
-                    if (blocker != null) {
-                        pauseForUser(currentTab.id, blocker.optString("message"))
-                        awaitResume(currentTab.id)
-                        pageCount--
-                        continue
-                    }
-
-                    val qs = scanDoc?.optJSONArray("qs") ?: JSONArray()
-                    if (qs.length() == 0) {
-                        if (pageCount == 1) {
-                            updateAssistantMessage(assistantId, "Blok soal tidak terdeteksi di halaman ini. Pastikan halaman sudah selesai dimuat dan tidak berada di dalam iframe lintas domain.", listOf(currentTab.url), working = false)
-                            browser.showToast("Tidak ada soal terdeteksi.")
-                        }
-                        break
-                    }
-
-                    val allQs = (0 until qs.length()).mapNotNull { qs.optJSONObject(it) }
-                    val pageFp = AgentActionParser.computePageFingerprint(allQs.map { it.optString("question") })
-                    // ZERO-LOOP GUARD: Stop immediately if this exact set of questions was already processed!
-                    if (pageFp.isNotEmpty() && !seenFingerprints.add(pageFp)) {
-                        break
-                    }
-
-                    // Filter out already-answered questions so we never overwrite or re-loop filled questions!
-                    val unansweredQs = allQs.filter { !it.optBoolean("answered", false) }
-                    if (unansweredQs.isEmpty()) {
-                        if (pageCount == 1) {
-                            updateAssistantMessage(assistantId, "Semua ${allQs.size} soal di halaman ini sudah terjawab.", listOf(currentTab.url), working = false)
-                            browser.showToast("Semua soal sudah terjawab.")
-                        }
-                        break
-                    }
-
-                    totalQuestions += unansweredQs.size
-                    val liveSettings = browser.state.value.settings
-                    val primaryCandidates = browser.modelStore.candidatesForRole(liveSettings, 2)
-                    val isOffline = primaryCandidates.firstOrNull()?.let { LocalModelCatalog.isLocalModelId(it.id) } == true
-                    val hasAnyCode = unansweredQs.any { it.optBoolean("hasCode", false) }
-                    // Adaptive batching: compact sequential batches for on-device offline models (Pixel 7 RAM safe),
-                    // fast 3-way parallel batches for cloud models!
-                    val batchSize = when {
-                        isOffline -> 2
-                        hasAnyCode -> 6
-                        else -> 8
-                    }
-                    val maxParallel = if (isOffline) 1 else 3
-                    val chunks = unansweredQs.chunked(batchSize)
-                    val visionImg = if (!isOffline && unansweredQs.any { it.optBoolean("hasMedia", false) }) currentTab.captureVisionSnapshotBase64() else null
-
-                    transcript.append("### Halaman ").append(pageCount).append(" (").append(unansweredQs.size).append(" soal)\n")
-                    val modeLabel = if (isOffline) "offline" else "paralel"
-                    updateSession(currentTab.id, currentTab.title, AgentTaskKind.SOLVE_QUIZ, "Mengerjakan ${unansweredQs.size} soal (${chunks.size} batch $modeLabel)…", 0, unansweredQs.size)
-                    updateAssistantMessage(assistantId, "Mengerjakan ${unansweredQs.size} soal dalam ${chunks.size} batch $modeLabel…", listOf(currentTab.url), working = true)
-
-                    val semaphore = Semaphore(maxParallel)
-                    var solvedSoFar = 0
-                    val resultsByBatch = supervisorScope {
-                        chunks.mapIndexed { batchIdx, batch ->
-                            async {
-                                semaphore.withPermit {
-                                    if (!currentTab.alive) return@withPermit batchIdx to JSONArray()
-                                    val batchArray = JSONArray()
-                                    batch.forEach { q ->
-                                        if (isOffline) {
-                                            val slim = JSONObject()
-                                                .put("id", q.optInt("id"))
-                                                .put("q", q.optString("question").take(320))
-                                            val opts = q.optJSONArray("options")
-                                            if (opts != null && opts.length() > 0) {
-                                                val slimOpts = JSONArray()
-                                                for (k in 0 until opts.length().coerceAtMost(6)) {
-                                                    slimOpts.put(opts.optString(k).take(80))
-                                                }
-                                                slim.put("o", slimOpts)
-                                            }
-                                            batchArray.put(slim)
-                                        } else {
-                                            batchArray.put(q)
-                                        }
-                                    }
-                                    val answers = try {
-                                        if (currentTab.url.startsWith("https://demo.invalid/")) {
-                                            val isCity = batch.firstOrNull()?.optString("question", "")?.contains("Jepang", ignoreCase = true) == true
-                                            JSONArray().put(
-                                                JSONObject()
-                                                    .put("id", 1)
-                                                    .put("trace", if (isCity) "Ibu kota Jepang adalah Tokyo (opsi 2)" else "12 * 3 = 36")
-                                                    .put("choices", if (isCity) JSONArray().put(2) else JSONArray())
-                                                    .put("text", if (isCity) "Tokyo" else "36")
-                                            )
-                                        } else {
-                                            val primaryId = primaryCandidates.firstOrNull()?.id.orEmpty()
-                                            val sysPrompt = AgentWorkflows.quizSolverSystemPrompt(lang, hasAnyCode, isOffline)
-                                            val raw = browser.modelStore.chatCompletion(
-                                                primaryCandidates,
-                                                listOf(
-                                                    ChatMessage("system", sysPrompt),
-                                                    ChatMessage(
-                                                        "user",
-                                                        "Instruksi: $instruction\nBatch soal:\n$batchArray",
-                                                        imageBase64Jpeg = if (batchIdx == 0) visionImg else null
-                                                    )
-                                                ),
-                                                temperature = 0.0,
-                                                maxOutputTokens = 320,
-                                                allowThinking = isOffline && primaryId.contains("deepseek", ignoreCase = true),
-                                                onTelemetry = { tel -> updateSessionTelemetry(currentTab.id, tel) }
-                                            )
-                                            AgentActionParser.parseQuizAnswers(raw)
-                                        }
-                                    } catch (e: CancellationException) {
-                                        throw e
-                                    } catch (t: Throwable) {
-                                        android.util.Log.w("BrowticAgent", "Batch $batchIdx failed safely", t)
-                                        JSONArray()
-                                    }
-
-                                    // Fill immediately on Main thread as soon as this batch completes!
-                                    if (answers.length() > 0 && (liveSettings.autoFillQuiz || isDemo)) {
-                                        val fillRes = evalDom(
-                                            currentTab,
-                                            "fill_questions",
-                                            JSONObject()
-                                                .put("answers", answers)
-                                                .put("allowSubmit", false)
-                                        )
-                                        totalFilled += fillRes?.optInt("filled", 0) ?: 0
-                                    }
-                                    solvedSoFar += batch.size
-                                    updateSession(
-                                        currentTab.id,
-                                        currentTab.title,
-                                        AgentTaskKind.SOLVE_QUIZ,
-                                        "Terisi $totalFilled/$totalQuestions soal…",
-                                        solvedSoFar,
-                                        unansweredQs.size
-                                    )
-                                    updateAssistantMessage(
-                                        assistantId,
-                                        "Progres: $totalFilled/$totalQuestions soal terisi langsung di layar…",
-                                        listOf(currentTab.url),
-                                        working = true
-                                    )
-                                    batchIdx to answers
-                                }
-                            }
-                        }.awaitAll().sortedBy { it.first }
-                    }
-
-                    // Build clean readable transcript in exact question order
-                    resultsByBatch.forEach { (batchIdx, batchAnswers) ->
-                        val batch = chunks[batchIdx]
-                        for (qObj in batch) {
-                            val qId = qObj.optInt("id")
-                            val ans = (0 until batchAnswers.length()).mapNotNull { batchAnswers.optJSONObject(it) }.firstOrNull { it.optInt("id") == qId }
-                            transcript.append(qId).append(". ").append(qObj.optString("question").lineSequence().firstOrNull().orEmpty().take(120)).append('\n')
-                            if (ans != null) {
-                                val pickStr = ans.optJSONArray("choices")?.let { ch ->
-                                    (0 until ch.length()).mapNotNull { i ->
-                                        qObj.optJSONArray("options")?.optString(ch.optInt(i, -1) - 1)
-                                    }.joinToString(", ")
-                                }.orEmpty()
-                                transcript.append("- **Jawaban:** ").append(pickStr.ifBlank { ans.optString("text", "-") }).append('\n')
-                                ans.optString("trace").takeIf { it.isNotBlank() }?.let {
-                                    transcript.append("  _").append(it.take(180)).append("_\n")
-                                }
-                            }
-                        }
-                    }
-                    transcript.append('\n')
-
-                    // Collect unvisited pagination links (normalized!)
-                    val links = scanDoc?.optJSONArray("links") ?: JSONArray()
-                    for (i in 0 until links.length()) {
-                        val l = links.optString(i)
-                        val normL = AgentActionParser.normalizeQuizUrl(l)
-                        if (l.isNotEmpty() && normL !in visitedUrls && queue.none { AgentActionParser.normalizeQuizUrl(it) == normL }) {
-                            queue.add(l)
-                        }
-                    }
-
-                    val hasNextBtn = scanDoc?.optBoolean("hasNextButton", false) == true
-                    if (queue.isNotEmpty() && pageCount < settings.maxQuizPages) {
-                        val nextUrl = queue.removeFirst()
-                        val nextTab = browser.addTab(nextUrl, group = "Latihan AI", select = settings.watchAgent)
-                        clearSession(currentTab.id)
-                        currentTab = nextTab
-                        jobs[currentTab.id] = coroutineContext[Job]!!
-                        awaitDomInteractive(currentTab, 4000)
-                    } else if (hasNextBtn && pageCount < settings.maxQuizPages) {
-                        val prevNormUrl = AgentActionParser.normalizeQuizUrl(currentTab.url)
-                        evalDom(currentTab, "click_next", JSONObject())
-                        delay(750)
-                        awaitDomInteractive(currentTab, 3500)
-                        // Check if Next actually navigated or swapped questions — if NOT, stop immediately (ZERO LOOP!)
-                        val afterScan = evalDom(currentTab, "scan_questions", JSONObject())
-                        val afterPrompts = afterScan?.optJSONArray("qs")?.let { arr ->
-                            (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.optString("question") }
-                        }.orEmpty()
-                        val afterFp = AgentActionParser.computePageFingerprint(afterPrompts)
-                        val afterNormUrl = AgentActionParser.normalizeQuizUrl(currentTab.url)
-                        if (afterNormUrl == prevNormUrl && (afterFp.isEmpty() || afterFp in seenFingerprints)) {
-                            break
-                        }
-                    } else {
-                        // Final page complete — honor explicit Auto-Submit setting ONLY once!
-                        if (liveSettings.autoSubmit && !isDemo) {
-                            evalDom(currentTab, "fill_questions", JSONObject().put("answers", JSONArray()).put("allowSubmit", true))
-                        }
-                        break
+        val candidates = browser.modelStore.candidatesForRole(settings, 2).take(1)
+        val local = candidates.firstOrNull()?.let { LocalModelCatalog.isLocalModelId(it.id) } == true
+        val origin = Uri.parse(tab.url).let { it.scheme to it.encodedAuthority }
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            suspend fun guard() {
+                if (_state.value.sessions[tabId]?.isPaused == true) awaitResume(tabId)
+                val here = Uri.parse(tab.url)
+                check(tab.alive && !browser.isIncognito && origin == (here.scheme to here.encodedAuthority))
+            }
+            suspend fun dom(action: String, payload: JSONObject): JSONObject? {
+                guard()
+                return evalDom(tab, action, payload)
+            }
+            suspend fun solve(batch: List<JSONObject>): JSONArray {
+                guard()
+                val q = batch.first()
+                if (isDemo) {
+                    val answer = JSONObject().put("id", q.getInt("id"))
+                    if (q.getString("question").contains("Jepang", true)) answer.put("choices", JSONArray().put(2))
+                    else answer.put("text", "36")
+                    return JSONArray().put(answer)
+                }
+                val prompt = AgentWorkflows.quizSolverSystemPrompt(lang, batch.any { it.optBoolean("hasCode") }, local)
+                val data = batch.map { item ->
+                    JSONObject().apply {
+                        for (field in listOf("id", "question", "type", "options")) put(field, item.get(field))
                     }
                 }
-
-                val summaryText = transcript.toString().trim().ifEmpty { "Selesai memproses $totalQuestions soal." }
-                updateAssistantMessage(assistantId, "## Hasil ($totalFilled/$totalQuestions terisi)\n\n$summaryText", visitedUrls.toList(), working = false)
-                addReport(AgentReport(UUID.randomUUID().toString(), "Soal · $totalFilled/$totalQuestions terisi", summaryText, visitedUrls.toList()))
-                val msg = "$totalFilled/$totalQuestions soal terisi" + if (settings.autoSubmit) "" else " · Tinjau sebelum kirim"
-                browser.showToast(msg)
-                postAiDone(msg)
+                val messages = mutableListOf(
+                    ChatMessage("system", prompt),
+                    ChatMessage("user", "$instruction\n${JSONArray(data)}")
+                )
+                if (q.optBoolean("hasMedia")) {
+                    if (local) throw QuizReview("Gambar memerlukan model visual")
+                    val images = dom("question_media", JSONObject().put("id", q.getInt("id")))
+                        ?.optJSONArray("images")?.objects().orEmpty()
+                    if (images.isEmpty() || images.size != q.getJSONArray("media").length()) throw QuizReview("Gambar belum terbaca")
+                    images.forEach { img ->
+                        messages.add(ChatMessage("user", "${q.getInt("id")} · ${img.getString("owner")}", img.getString("jpeg")))
+                    }
+                }
+                if (local && messages.sumOf { it.content.length } > 3000) {
+                    throw QuizReview("Soal terlalu panjang untuk anggaran lokal")
+                }
+                val raw = browser.modelStore.chatCompletion(
+                    candidates, messages, temperature = 0.0, maxOutputTokens = if (local) 256 else 1500,
+                    onTelemetry = { updateSessionTelemetry(tabId, it) }
+                )
+                return AgentActionParser.parseQuizAnswers(raw)
+            }
+            val run = QuizRun(options, settings.maxQuizPages, settings.autoFillQuiz, local, ::dom, ::solve) { status, page ->
+                updateSession(tabId, tab.title, AgentTaskKind.SOLVE_QUIZ, status, page, settings.maxQuizPages)
+            }
+            try {
+                val reason = try {
+                    withTimeoutOrNull(600_000L) { run.execute() } ?: "Batas waktu tercapai."
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    "Sesi atau halaman berubah. Periksa isian."
+                }
+                val summary = run.summary()
+                val detail = "$reason\n${run.report()}\nTinjau sebelum mengirim sendiri."
+                updateAssistantMessage(assistantId, "$summary\n$detail", emptyList(), working = false)
+                addReport(AgentReport(UUID.randomUUID().toString(), summary, detail, emptyList()))
+                browser.showToast("$summary · $reason")
+                postAiDone(summary)
             } catch (e: CancellationException) {
+                updateAssistantMessage(assistantId, "Dihentikan · ${run.summary()}", emptyList(), working = false)
                 throw e
-            } catch (e: Throwable) {
-                val err = "Gagal mengerjakan soal: ${e.message ?: "terjadi kesalahan"}"
-                updateAssistantMessage(assistantId, err, visitedUrls.toList(), working = false)
-                browser.showToast(err)
             } finally {
-                clearSession(currentTab.id)
+                if (jobs[tabId] === coroutineContext[Job]) clearSession(tabId)
             }
         }
         jobs[tabId] = job
+        job.start()
     }
 
-    /** Ultra-responsive live autonomous browser agent loop (fast DOM wait + auto ad-cleaning!). */
     fun startAutopilot(tabId: Int, goal: String) {
         val tab = browser.getTabById(tabId) ?: return
+        if (browser.isIncognito || jobs[tabId]?.isActive == true) return
         val lang = learnUserLanguage(goal)
         stopTab(tabId, silent = true)
         appendUserMessage(goal, AgentTaskKind.AUTOPILOT)
@@ -561,21 +401,39 @@ class AgentOrchestrator(
         val settings = browser.state.value.settings
         val maxSteps = settings.maxAgentSteps
 
-        val job = scope.launch {
+        val job = scope.launch(start = CoroutineStart.LAZY) {
             val logs = mutableListOf<AgentStepLog>()
             val userInstructions = mutableListOf<String>()
             val clickedIds = mutableSetOf<Int>()
             var typedSearch = false
-            var allowLogin = false
+            var invalidReplies = 0
             var lastSig = ""
             var repeatCount = 0
+
+            suspend fun perform(payload: JSONObject) {
+                if (_state.value.sessions[tabId]?.isPaused == true) {
+                    awaitResume(tabId)
+                    return
+                }
+                val result = evalDom(tab, "act", payload)
+                if (result?.optBoolean("ok") != true) {
+                    logs.add(AgentStepLog(logs.size, "Periksa ulang", "Elemen berubah atau aksi ditolak"))
+                    repeatCount++
+                    return
+                }
+                if (payload.optString("type") == "click" || payload.optBoolean("submit")) {
+                    for (attempt in 0..6) {
+                        delay(75)
+                        if (tab.isLoading || evalDom(tab, "changed", result)?.optBoolean("changed") == true) break
+                    }
+                }
+            }
 
             suspend fun consumeReply(reply: String?) {
                 val cleanReply = reply?.trim().orEmpty()
                 if (cleanReply.isEmpty()) return
                 userInstructions.add(cleanReply)
                 logs.add(AgentStepLog(logs.size, "Arahan pengguna", cleanReply.take(80)))
-                allowLogin = true
                 // If user gave a direct HTTPS URL, jump straight there immediately!
                 val urlMatch = Regex("https://\\S+").find(cleanReply)
                 if (urlMatch != null) {
@@ -612,7 +470,8 @@ class AgentOrchestrator(
                     awaitDomInteractive(tab, 3200)
 
                     updateSession(tabId, tab.title, AgentTaskKind.AUTOPILOT, "Langkah $step · Menganalisis…", step, maxSteps)
-                    val obs = evalDom(tab, "observe", JSONObject().put("allowLogin", allowLogin))
+                    val observedUrl = tab.url
+                    val obs = evalDom(tab, "observe", JSONObject())
                     if (obs == null) {
                         delay(400)
                         continue
@@ -643,17 +502,18 @@ class AgentOrchestrator(
                         val reply = askNextAutopilotAction(tabId, goal, lang, obs, logs, userInstructions, repeatCount)
                         val p = AgentActionParser.parseAction(reply)
                         if (p == null) {
-                            if (reply.isNotBlank()) {
-                                updateAssistantMessage(assistantId, reply, tab.url.takeIf { it.isNotEmpty() }?.let { listOf(it) } ?: emptyList(), working = false)
-                                browser.showToast("AI tidak bisa melanjutkan langkah otomatis — lihat balasan di Chat AI")
-                            } else {
-                                updateAssistantMessage(assistantId, "Model AI tidak dapat menentukan langkah berikutnya.", tab.url.takeIf { it.isNotEmpty() }?.let { listOf(it) } ?: emptyList(), working = false)
+                            if (++invalidReplies >= 2) {
+                                pauseForUser(tabId, "Model tidak memberi aksi yang valid. Beri arahan atau lanjutkan manual.")
+                                consumeReply(awaitResume(tabId))
+                                invalidReplies = 0
                             }
-                            break
+                            continue
                         }
+                        invalidReplies = 0
                         p
                     }
 
+                    if (tab.url != observedUrl || _state.value.sessions[tabId]?.isPaused == true) continue
                     val sig = when (parsed) {
                         is ParsedAgentAction.Click -> "click:${parsed.id}:${tab.url}"
                         is ParsedAgentAction.TypeText -> "type:${parsed.id}:${parsed.text}"
@@ -671,7 +531,8 @@ class AgentOrchestrator(
 
                     when (parsed) {
                         is ParsedAgentAction.Navigate -> {
-                            val lbl = "Membuka ${Uri.parse(parsed.url).host ?: parsed.url}"
+                            if (!BrowserController.isSafeWebUrl(parsed.url) || Uri.parse(parsed.url).userInfo != null) continue
+                            val lbl = "Membuka ${Uri.parse(parsed.url).host}"
                             updateSession(tabId, tab.title, AgentTaskKind.AUTOPILOT, lbl, step, maxSteps)
                             logs.add(AgentStepLog(step, parsed.thought, lbl))
                             browser.loadUrlInTab(tab, parsed.url)
@@ -682,8 +543,7 @@ class AgentOrchestrator(
                             val lbl = "Klik ${parsed.label.ifBlank { "#${parsed.id}" }}"
                             updateSession(tabId, tab.title, AgentTaskKind.AUTOPILOT, lbl, step, maxSteps)
                             logs.add(AgentStepLog(step, parsed.thought, lbl))
-                            evalDom(tab, "act", JSONObject().put("type", "click").put("id", parsed.id).put("sameTab", true))
-                            delay(550)
+                            perform(JSONObject().put("type", "click").put("id", parsed.id).put("sameTab", true))
                             if (browser.downloadStore.pending.value != null) {
                                 val file = browser.downloadStore.pending.value?.fileName.orEmpty()
                                 updateAssistantMessage(assistantId, "Berhasil! Tautan unduhan **$file** siap dikonfirmasi di layar.", listOf(tab.url), working = false)
@@ -696,20 +556,18 @@ class AgentOrchestrator(
                             val lbl = "Mengetik pada kolom #${parsed.id}"
                             updateSession(tabId, tab.title, AgentTaskKind.AUTOPILOT, lbl, step, maxSteps)
                             logs.add(AgentStepLog(step, parsed.thought, lbl))
-                            evalDom(tab, "act", JSONObject().put("type", "type").put("id", parsed.id).put("text", parsed.text).put("submit", parsed.submit))
-                            delay(650)
+                            perform(JSONObject().put("type", "type").put("id", parsed.id).put("text", parsed.text).put("submit", parsed.submit))
                         }
                         is ParsedAgentAction.SelectOption -> {
-                            evalDom(tab, "act", JSONObject().put("type", "select").put("id", parsed.id).put("value", parsed.value))
-                            delay(350)
+                            perform(JSONObject().put("type", "select").put("id", parsed.id).put("value", parsed.value))
                         }
                         is ParsedAgentAction.Scroll -> {
-                            evalDom(tab, "act", JSONObject().put("type", "scroll").put("direction", parsed.direction))
-                            delay(450)
+                            perform(JSONObject().put("type", "scroll").put("direction", parsed.direction))
                         }
                         is ParsedAgentAction.GoBack -> {
                             tab.webView?.goBack()
-                            delay(600)
+                            delay(100)
+                            awaitDomInteractive(tab, 2500)
                         }
                         is ParsedAgentAction.Wait -> delay(parsed.ms.coerceAtMost(2000L))
                         is ParsedAgentAction.SpawnTabs -> {
@@ -744,11 +602,17 @@ class AgentOrchestrator(
                 browser.showToast(err)
             } finally {
                 tab.suppressHistory = false
-                runCatching { evalDom(tab, "clear_visuals", JSONObject()) }
-                clearSession(tabId)
+                if (_state.value.chatMessages.any { it.id == assistantId && it.isWorking }) {
+                    updateAssistantMessage(assistantId, "Navigasi berhenti sebelum tujuan terverifikasi.", emptyList(), working = false)
+                }
+                if (jobs[tabId] === coroutineContext[Job]) {
+                    runCatching { evalDom(tab, "clear_visuals", JSONObject()) }
+                    if (jobs[tabId] === coroutineContext[Job]) clearSession(tabId)
+                }
             }
         }
         jobs[tabId] = job
+        job.start()
     }
 
     fun startMultiTabResearch(goal: String) {
@@ -835,6 +699,7 @@ class AgentOrchestrator(
         if (urlMatch != null) return@withContext urlMatch.value.trimEnd('.', ',', ')')
 
         val bareDomain = Regex("\\b([a-z0-9-]+\\.(?:com|id|org|net|io|tv|cloud|me|gg|ac\\.id|co\\.id))\\b", RegexOption.IGNORE_CASE).find(goal)
+        if (bareDomain != null) return@withContext "https://${bareDomain.value}"
         val query = if (goal.contains("otakudesu", ignoreCase = true)) {
             val cleaned = goal.replace(Regex("(?i)\\b(download|unduh|di web|di|web|anime)\\b"), " ").trim()
             "otakudesu $cleaned"
@@ -871,7 +736,6 @@ class AgentOrchestrator(
         }.getOrNull()
 
         if (searchResult != null && BrowserController.isSafeWebUrl(searchResult)) return@withContext searchResult
-        if (bareDomain != null) return@withContext "https://${bareDomain.groupValues[1].lowercase(Locale.ROOT)}"
         null
     }
 
@@ -904,7 +768,8 @@ class AgentOrchestrator(
         val warn = if (repeatCount > 0) "\nWARN: last action repeated $repeatCount x, pick another ID." else ""
         val sys = AgentWorkflows.autopilotSystemPrompt(lang, isOffline)
         val compactDom = AgentActionParser.buildCompactDomContext(goal, obs, isOffline)
-        val user = "Goal: ${goal.take(160)}$userFollowUp\nPrev: $histText$warn\n$compactDom"
+        val header = "Goal: $goal$userFollowUp\nPrev: $histText$warn\n"
+        val user = header + if (isOffline) compactDom.take((2100 - header.length).coerceAtLeast(0)) else compactDom
         return browser.modelStore.chatCompletion(
             candidates,
             listOf(ChatMessage("system", sys), ChatMessage("user", user)),
@@ -928,24 +793,9 @@ class AgentOrchestrator(
         val start = System.currentTimeMillis()
         while (System.currentTimeMillis() - start < maxWaitMs && tab.alive) {
             if (!tab.isLoading && tab.progress >= 75) return
-            val wv = tab.webView
-            if (wv != null && tab.progress >= 45) {
-                val ready = withContext(Dispatchers.Main.immediate) {
-                    suspendCancellableCoroutine<String?> { cont ->
-                        val done = java.util.concurrent.atomic.AtomicBoolean(false)
-                        try {
-                            wv.evaluateJavascript("document.readyState") { raw ->
-                                if (done.compareAndSet(false, true) && cont.isActive) cont.resume(raw?.trim('"'))
-                            }
-                        } catch (_: Throwable) {
-                            if (done.compareAndSet(false, true) && cont.isActive) cont.resume(null)
-                        }
-                    }
-                }
-                if (ready == "interactive" || ready == "complete") {
-                    delay(220)
-                    return
-                }
+            if (tab.progress >= 45) {
+                val state = evalDom(tab, "ready", JSONObject())?.optString("state")
+                if (state == "interactive" || state == "complete") return
             }
             delay(250)
         }
@@ -964,7 +814,7 @@ class AgentOrchestrator(
         syncForegroundNotification()
     }
 
-    /** Sends a direct follow-up instruction (e.g., LMS URL or login credentials) to a paused agent! */
+    /** Credentials stay on the site, never in an agent reply. */
     fun resumeWithUserReply(tabId: Int, reply: String) {
         val clean = reply.trim()
         if (clean.isEmpty()) {
@@ -972,8 +822,12 @@ class AgentOrchestrator(
             return
         }
         val current = _state.value.sessions[tabId] ?: return
-        val redacted = clean.replace(Regex("(?i)(pw|password|sandi|pass)\\s*[:=]?\\s*\\S+"), "$1: ••••••")
-        appendUserMessage(redacted, current.kind)
+        if (current.pausedReason?.contains("login", ignoreCase = true) == true ||
+            Regex("""(?i)\b(pw|password|sandi|pass|otp|pin|nim|cvv)\b""").containsMatchIn(clean)) {
+            browser.showToast("Masuk langsung di halaman lalu ketuk Lanjutkan.")
+            return
+        }
+        appendUserMessage(clean, current.kind)
         _state.update {
             it.copy(
                 sessions = it.sessions + (tabId to current.copy(isPaused = false, pausedReason = null, status = "Menjalankan arahan Anda…"))
@@ -1018,16 +872,18 @@ class AgentOrchestrator(
             if (!tab.alive) return@withContext null
             val wv: WebView = tab.webView ?: return@withContext null
             val code = "($domScript)(${JSONObject.quote(action)}, $payload)"
-            suspendCancellableCoroutine { cont ->
-                val done = java.util.concurrent.atomic.AtomicBoolean(false)
-                try {
-                    wv.evaluateJavascript(code) { raw ->
-                        if (done.compareAndSet(false, true) && cont.isActive) {
-                            cont.resume(if (raw == null || raw == "null") null else runCatching { JSONObject(raw) }.getOrNull())
+            withTimeoutOrNull(3500L) {
+                suspendCancellableCoroutine<JSONObject?> { cont ->
+                    val done = java.util.concurrent.atomic.AtomicBoolean(false)
+                    try {
+                        wv.evaluateJavascript(code) { raw ->
+                            if (done.compareAndSet(false, true) && cont.isActive) {
+                                cont.resume(if (raw == null || raw == "null") null else runCatching { JSONObject(raw) }.getOrNull())
+                            }
                         }
+                    } catch (_: Throwable) {
+                        if (done.compareAndSet(false, true) && cont.isActive) cont.resume(null)
                     }
-                } catch (_: Throwable) {
-                    if (done.compareAndSet(false, true) && cont.isActive) cont.resume(null)
                 }
             }
         }
@@ -1038,7 +894,7 @@ class AgentOrchestrator(
             st.copy(
                 sessions = st.sessions + (tabId to TabAgentSessionState(
                     tabId = tabId, title = title.ifBlank { kind.label }, kind = kind,
-                    status = status, pausedReason = null, isPaused = false,
+                    status = status, pausedReason = prev?.pausedReason, isPaused = prev?.isPaused == true,
                     stepCount = step, maxSteps = maxSteps,
                     activeModelName = prev?.activeModelName.orEmpty(),
                     roleTag = prev?.roleTag.orEmpty(),
