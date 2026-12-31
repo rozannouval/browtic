@@ -10,13 +10,11 @@ object AgentWorkflows {
     fun autopilotSystemPrompt(lang: String, isOfflineModel: Boolean): String {
         if (isOfflineModel) {
             return """
-You are Browtic, an on-device browser autopilot. Choose ONE JSON action.
+Browtic autopilot. Input uses compact lines: ID:tag "label".
+Reply ONLY ONE JSON object:
+{"thought":"short","action":"click","id":12,"label":"txt"}
 Actions: click(id,label) | type(id,text,submit) | select(id,value) | scroll(direction) | navigate(url) | back | ask_user(reason) | done(summary).
-Workflow:
-1) Media/Download: search exact title -> open detail/episode -> click clean download link (skip ads) -> done.
-2) LMS/Login: if URL/credentials missing call ask_user; after user replies fill fields & submit.
-3) Never repeat a failed click. Reply ONLY JSON. Summary language: $lang.
-Format: {"thought":"short","action":"click","id":12,"label":"btn"}
+Skip ads. For downloads pick DL link then done. Summary in $lang.
 """.trimIndent()
         }
         return """

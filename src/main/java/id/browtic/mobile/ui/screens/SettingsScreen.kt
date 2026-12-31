@@ -27,6 +27,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Cookie
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -34,9 +35,11 @@ import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.MotionPhotosOff
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Palette
@@ -45,6 +48,7 @@ import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Send
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.Button
@@ -66,6 +70,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -82,10 +87,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import id.browtic.mobile.browser.StorageSummary
 import id.browtic.mobile.data.AiProviderPreset
 import id.browtic.mobile.data.AppThemeMode
 import id.browtic.mobile.data.AutopilotMode
 import id.browtic.mobile.data.BrowserSettings
+import id.browtic.mobile.data.LocalLlmEngine
 import id.browtic.mobile.data.LocalModelSpec
 import id.browtic.mobile.data.LocalModelsUiState
 import id.browtic.mobile.data.ModelConfig
@@ -110,6 +117,7 @@ enum class SettingsPage(val title: String) {
     MODEL_EDIT("Model cloud"),
     APPEARANCE("Tampilan"),
     PRIVACY("Privasi & keamanan"),
+    STORAGE("Penyimpanan"),
     PROFILE("Profil lokal"),
     ABOUT("Tentang Browtic")
 }
@@ -142,6 +150,11 @@ fun SettingsScreen(
     onOpenAutofill: () -> Unit,
     onOpenSystemNotifications: () -> Unit,
     onOpenClearData: () -> Unit,
+    onMeasureStorage: suspend () -> StorageSummary,
+    onClearWebCache: suspend () -> Unit,
+    onClearAiShaderCache: suspend () -> Unit,
+    onClearFaviconCache: suspend () -> Unit,
+    onClearAllCaches: suspend () -> Unit,
     onOpenDemoQuiz: () -> Unit,
     onOpenUrlExternal: (String) -> Unit,
     onToast: (String) -> Unit
@@ -236,6 +249,16 @@ fun SettingsScreen(
                     onUpdateSettings = onUpdateSettings,
                     onOpenClearData = onOpenClearData
                 )
+                SettingsPage.STORAGE -> StorageSettingsView(
+                    onMeasureStorage = onMeasureStorage,
+                    onClearWebCache = onClearWebCache,
+                    onClearAiShaderCache = onClearAiShaderCache,
+                    onClearFaviconCache = onClearFaviconCache,
+                    onClearAllCaches = onClearAllCaches,
+                    onOpenOfflineModels = { onNavigatePage(SettingsPage.OFFLINE_MODELS) },
+                    onOpenClearData = onOpenClearData,
+                    onToast = onToast
+                )
                 SettingsPage.PROFILE -> ProfileSettingsView(
                     profileName = profileName,
                     isIncognito = isIncognito,
@@ -301,6 +324,12 @@ private fun SettingsRootList(
             onClick = { onNavigate(SettingsPage.PRIVACY) }
         ),
         RootEntry(
+            title = "Penyimpanan",
+            keywords = "storage cache hapus penyimpanan ruang memori model shader",
+            icon = Icons.Rounded.Storage,
+            onClick = { onNavigate(SettingsPage.STORAGE) }
+        ),
+        RootEntry(
             title = "Profil lokal",
             keywords = "akun profil google samaran $profileName ${if (isIncognito) "samaran" else ""}",
             icon = Icons.Rounded.Person,
@@ -329,7 +358,7 @@ private fun SettingsRootList(
     val appGroup = listOf(
         RootEntry(
             title = "Tentang Browtic",
-            keywords = "versi update pembaruan github demo soal 0.7.0",
+            keywords = "versi update pembaruan github demo soal 0.8.0",
             leading = { BrowticEmblem(size = 26.dp) },
             onClick = { onNavigate(SettingsPage.ABOUT) }
         )
@@ -594,14 +623,52 @@ private fun AgentSettingsView(
             val roles = listOf(0 to "Autopilot & Navigasi", 1 to "Ringkas & Riset", 2 to "Kerjakan Soal")
             ExpressiveGroupedColumn(itemCount = roles.size) { idx, shape ->
                 val (role, label) = roles[idx]
+                val backups = settings.backupsFor(role)
                 Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shape = shape, modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(label, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
                         ModelDropdown("Utama", settings.primaryModelFor(role), models) { id ->
                             onUpdateSettings { it.withRoleModel(role, isBackup = false, modelId = id) }
                         }
-                        ModelDropdown("Cadangan", settings.backupModelFor(role), models) { id ->
-                            onUpdateSettings { it.withRoleModel(role, isBackup = true, modelId = id) }
+                        backups.forEachIndexed { bIdx, bModelId ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Box(modifier = Modifier.weight(1f)) {
+                                    ModelDropdown("Cadangan ${bIdx + 1}", bModelId, models) { id ->
+                                        val nextList = backups.toMutableList()
+                                        if (id.isBlank()) nextList.removeAt(bIdx)
+                                        else nextList[bIdx] = id
+                                        onUpdateSettings { it.withBackupsFor(role, nextList) }
+                                    }
+                                }
+                                IconButton(
+                                    onClick = {
+                                        val nextList = backups.toMutableList().apply { removeAt(bIdx) }
+                                        onUpdateSettings { it.withBackupsFor(role, nextList) }
+                                    },
+                                    modifier = Modifier.size(34.dp)
+                                ) {
+                                    Icon(Icons.Rounded.Close, "Hapus cadangan", modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                        }
+                        if (models.size > 1 && backups.size < models.size) {
+                            OutlinedButton(
+                                onClick = {
+                                    val used = setOf(settings.primaryModelFor(role)) + backups
+                                    val pick = models.firstOrNull { it.id !in used }?.id ?: models.first().id
+                                    onUpdateSettings { it.withBackupsFor(role, backups + pick) }
+                                },
+                                shape = RoundedCornerShape(999.dp),
+                                modifier = Modifier.height(38.dp)
+                            ) {
+                                Icon(Icons.Rounded.Add, null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Tambah cadangan")
+                            }
                         }
                     }
                 }
@@ -885,6 +952,161 @@ private fun PrivacySettingsView(
 }
 
 @Composable
+private fun StorageSettingsView(
+    onMeasureStorage: suspend () -> StorageSummary,
+    onClearWebCache: suspend () -> Unit,
+    onClearAiShaderCache: suspend () -> Unit,
+    onClearFaviconCache: suspend () -> Unit,
+    onClearAllCaches: suspend () -> Unit,
+    onOpenOfflineModels: () -> Unit,
+    onOpenClearData: () -> Unit,
+    onToast: (String) -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    var summary by remember { mutableStateOf(StorageSummary()) }
+    var busy by remember { mutableStateOf(false) }
+
+    val refresh: () -> Unit = {
+        scope.launch { summary = onMeasureStorage() }
+    }
+    LaunchedEffect(Unit) { summary = onMeasureStorage() }
+
+    val sizePill: @Composable (Long) -> Unit = { bytes ->
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            shape = RoundedCornerShape(999.dp)
+        ) {
+            Text(
+                text = LocalLlmEngine.formatSize(bytes),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+            )
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 8.dp)
+    ) {
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            shape = expressiveItemShape(0, 1),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier.padding(18.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Icon(Icons.Rounded.Storage, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(28.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(LocalLlmEngine.formatSize(summary.totalBytes), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Medium)
+                    Text("Total ruang terpakai", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+
+        ExpressiveSectionTitle("Cache & File")
+        ExpressiveGroupedColumn(itemCount = 4) { idx, shape ->
+            when (idx) {
+                0 -> ExpressiveSettingRow(
+                    title = "Cache web & aplikasi",
+                    icon = Icons.Rounded.Language,
+                    trailingContent = { sizePill(summary.webCacheBytes) },
+                    shape = shape,
+                    onClick = {
+                        if (busy) return@ExpressiveSettingRow
+                        busy = true
+                        scope.launch {
+                            onClearWebCache()
+                            summary = onMeasureStorage()
+                            busy = false
+                            onToast("Cache web dibersihkan")
+                        }
+                    }
+                )
+                1 -> ExpressiveSettingRow(
+                    title = "Cache shader AI",
+                    icon = Icons.Rounded.Memory,
+                    trailingContent = { sizePill(summary.aiShaderCacheBytes) },
+                    shape = shape,
+                    onClick = {
+                        if (busy) return@ExpressiveSettingRow
+                        busy = true
+                        scope.launch {
+                            onClearAiShaderCache()
+                            summary = onMeasureStorage()
+                            busy = false
+                            onToast("Cache shader AI dibersihkan")
+                        }
+                    }
+                )
+                2 -> ExpressiveSettingRow(
+                    title = "Cache ikon situs",
+                    icon = Icons.Rounded.Image,
+                    trailingContent = { sizePill(summary.faviconCacheBytes) },
+                    shape = shape,
+                    onClick = {
+                        if (busy) return@ExpressiveSettingRow
+                        busy = true
+                        scope.launch {
+                            onClearFaviconCache()
+                            summary = onMeasureStorage()
+                            busy = false
+                            onToast("Cache ikon situs dibersihkan")
+                        }
+                    }
+                )
+                else -> ExpressiveSettingRow(
+                    title = "Model AI offline",
+                    icon = Icons.Rounded.Download,
+                    trailingContent = {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            sizePill(summary.offlineModelsBytes)
+                            Icon(Icons.Rounded.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                        }
+                    },
+                    shape = shape,
+                    onClick = onOpenOfflineModels
+                )
+            }
+        }
+
+        Spacer(Modifier.height(16.dp))
+        Button(
+            onClick = {
+                if (busy) return@Button
+                busy = true
+                scope.launch {
+                    onClearAllCaches()
+                    summary = onMeasureStorage()
+                    busy = false
+                    onToast("Semua cache dibersihkan")
+                }
+            },
+            enabled = !busy,
+            shape = RoundedCornerShape(999.dp),
+            modifier = Modifier.fillMaxWidth().height(48.dp)
+        ) {
+            Text(if (busy) "Membersihkan…" else "Hapus semua cache (${LocalLlmEngine.formatSize(summary.totalCacheBytes)})")
+        }
+
+        ExpressiveSectionTitle("Data Penjelajahan")
+        ExpressiveSettingRow(
+            title = "Hapus histori & cookie",
+            icon = Icons.Rounded.DeleteSweep,
+            trailingContent = { Icon(Icons.Rounded.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp)) },
+            shape = expressiveItemShape(0, 1),
+            onClick = onOpenClearData
+        )
+        Spacer(Modifier.height(28.dp))
+    }
+}
+
+@Composable
 private fun ProfileSettingsView(
     profileName: String,
     isIncognito: Boolean,
@@ -937,7 +1159,7 @@ private fun AboutSettingsView(
         Spacer(Modifier.height(10.dp))
         BrowticEmblem(size = 76.dp)
         Spacer(Modifier.height(12.dp))
-        Text("Browtic 0.7.1", style = MaterialTheme.typography.headlineMedium)
+        Text("Browtic 0.8.0", style = MaterialTheme.typography.headlineMedium)
         Spacer(Modifier.height(22.dp))
 
         ExpressiveGroupedColumn(itemCount = 2) { idx, shape ->
@@ -952,7 +1174,7 @@ private fun AboutSettingsView(
                         checking = true
                         statusText = null
                         scope.launch {
-                            val res = UpdateChecker.checkLatestRelease("0.7.1")
+                            val res = UpdateChecker.checkLatestRelease("0.8.0")
                             checking = false
                             res.onSuccess { info ->
                                 updateInfo = info

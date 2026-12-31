@@ -135,7 +135,10 @@ data class BrowserSettings(
     val role2: String = "",
     val backup0: String = "",
     val backup1: String = "",
-    val backup2: String = ""
+    val backup2: String = "",
+    val backups0: List<String> = emptyList(),
+    val backups1: List<String> = emptyList(),
+    val backups2: List<String> = emptyList()
 ) {
     fun primaryModelFor(role: Int): String = when (role) {
         0 -> role0
@@ -143,20 +146,41 @@ data class BrowserSettings(
         else -> role2
     }
 
-    fun backupModelFor(role: Int): String = when (role) {
-        0 -> backup0
-        1 -> backup1
-        else -> backup2
+    fun backupsFor(role: Int): List<String> = when (role) {
+        0 -> backups0.ifEmpty { listOfNotNull(backup0.takeIf { it.isNotBlank() }) }
+        1 -> backups1.ifEmpty { listOfNotNull(backup1.takeIf { it.isNotBlank() }) }
+        else -> backups2.ifEmpty { listOfNotNull(backup2.takeIf { it.isNotBlank() }) }
     }
+
+    fun backupModelFor(role: Int): String = backupsFor(role).firstOrNull().orEmpty()
 
     fun withRoleModel(role: Int, isBackup: Boolean, modelId: String): BrowserSettings = when {
         !isBackup && role == 0 -> copy(role0 = modelId)
         !isBackup && role == 1 -> copy(role1 = modelId)
         !isBackup -> copy(role2 = modelId)
-        role == 0 -> copy(backup0 = modelId)
-        role == 1 -> copy(backup1 = modelId)
-        else -> copy(backup2 = modelId)
+        else -> withBackupsFor(role, if (modelId.isBlank()) emptyList() else listOf(modelId))
     }
+
+    fun withBackupsFor(role: Int, list: List<String>): BrowserSettings {
+        val clean = list.filter { it.isNotBlank() }.distinct()
+        return when (role) {
+            0 -> copy(backups0 = clean, backup0 = clean.firstOrNull().orEmpty())
+            1 -> copy(backups1 = clean, backup1 = clean.firstOrNull().orEmpty())
+            else -> copy(backups2 = clean, backup2 = clean.firstOrNull().orEmpty())
+        }
+    }
+
+    fun removeModelEverywhere(modelId: String): BrowserSettings = copy(
+        role0 = if (role0 == modelId) "" else role0,
+        role1 = if (role1 == modelId) "" else role1,
+        role2 = if (role2 == modelId) "" else role2,
+        backups0 = backups0.filterNot { it == modelId },
+        backups1 = backups1.filterNot { it == modelId },
+        backups2 = backups2.filterNot { it == modelId },
+        backup0 = if (backup0 == modelId) backups0.firstOrNull { it != modelId }.orEmpty() else backup0,
+        backup1 = if (backup1 == modelId) backups1.firstOrNull { it != modelId }.orEmpty() else backup1,
+        backup2 = if (backup2 == modelId) backups2.firstOrNull { it != modelId }.orEmpty() else backup2
+    )
 
     fun buildSearchUrl(query: String): String {
         val encoded = android.net.Uri.encode(query)
@@ -194,10 +218,30 @@ data class BrowserSettings(
         put("steps", maxConcurrentAgents)
         put("localLlmUseGpu", localLlmUseGpu)
         put("role0", role0); put("role1", role1); put("role2", role2)
-        put("backup0", backup0); put("backup1", backup1); put("backup2", backup2)
+        val b0 = backupsFor(0); val b1 = backupsFor(1); val b2 = backupsFor(2)
+        put("backup0", b0.firstOrNull().orEmpty())
+        put("backup1", b1.firstOrNull().orEmpty())
+        put("backup2", b2.firstOrNull().orEmpty())
+        put("backups0", JSONArray(b0))
+        put("backups1", JSONArray(b1))
+        put("backups2", JSONArray(b2))
     }
 
     companion object {
+        private fun readStringList(json: JSONObject, arrayKey: String, legacyKey: String): List<String> {
+            val arr = json.optJSONArray(arrayKey)
+            if (arr != null) {
+                return buildList {
+                    for (i in 0 until arr.length()) {
+                        val v = arr.optString(i).trim()
+                        if (v.isNotEmpty() && v !in this) add(v)
+                    }
+                }
+            }
+            val legacy = json.optString(legacyKey, "").trim()
+            return if (legacy.isNotEmpty()) listOf(legacy) else emptyList()
+        }
+
         fun fromJson(json: JSONObject): BrowserSettings {
             val legacyAuto = json.optBoolean("auto", false)
             val autopilotRaw = json.optString("autopilotMode", "")
@@ -208,6 +252,9 @@ data class BrowserSettings(
             } else {
                 AutopilotMode.AUTO
             }
+            val b0 = readStringList(json, "backups0", "backup0")
+            val b1 = readStringList(json, "backups1", "backup1")
+            val b2 = readStringList(json, "backups2", "backup2")
             return BrowserSettings(
                 theme = AppThemeMode.fromId(json.optString("theme", "Sistem")),
                 dynamicColor = json.optBoolean("dynamicColor", true),
@@ -237,9 +284,12 @@ data class BrowserSettings(
                 role0 = json.optString("role0", ""),
                 role1 = json.optString("role1", ""),
                 role2 = json.optString("role2", ""),
-                backup0 = json.optString("backup0", ""),
-                backup1 = json.optString("backup1", ""),
-                backup2 = json.optString("backup2", "")
+                backup0 = b0.firstOrNull().orEmpty(),
+                backup1 = b1.firstOrNull().orEmpty(),
+                backup2 = b2.firstOrNull().orEmpty(),
+                backups0 = b0,
+                backups1 = b1,
+                backups2 = b2
             )
         }
     }

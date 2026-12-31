@@ -260,6 +260,10 @@ fun BrowticApp(
                         update = { container ->
                             val raw = browser.getTabById(activeTab.id)
                             val activeWv = if (raw != null && !raw.isHome) browser.ensureWebView(raw) else null
+                            // Short-circuit so recompositions during keyboard animation NEVER disturb focused WebView!
+                            if (activeWv != null && container.childCount == 1 && container.getChildAt(0) === activeWv) {
+                                return@AndroidView
+                            }
                             for (i in container.childCount - 1 downTo 0) {
                                 val child = container.getChildAt(i)
                                 if (child !== activeWv) container.removeViewAt(i)
@@ -452,6 +456,11 @@ fun BrowticApp(
                         onOpenAutofill = onOpenAutofill,
                         onOpenSystemNotifications = onOpenSystemNotifications,
                         onOpenClearData = { overlay = AppOverlay.ClearData },
+                        onMeasureStorage = { browser.measureStorage() },
+                        onClearWebCache = { browser.clearWebCache() },
+                        onClearAiShaderCache = { browser.clearAiShaderCache() },
+                        onClearFaviconCache = { browser.clearFaviconCache() },
+                        onClearAllCaches = { browser.clearAllCaches() },
                         onOpenDemoQuiz = { browser.addTab("https://demo.invalid/?page=1", select = true); overlay = AppOverlay.None },
                         onOpenUrlExternal = { url ->
                             runCatching {

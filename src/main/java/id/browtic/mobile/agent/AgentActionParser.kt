@@ -233,6 +233,197 @@ object AgentActionParser {
         .replace("&#39;", "'")
         .replace("&#x27;", "'")
 
+    private val ACTION_STOPWORDS = setOf(
+        "download", "unduh", "anime", "film", "video", "di", "web", "situs", "buka", "cari",
+        "carikan", "ke", "tolong", "saya", "aku", "yang", "dan", "untuk", "dengan", "pada",
+        "the", "open", "find", "search", "go", "to", "from", "please", "in", "on", "of", "for"
+    )
+
+    private val CLEAN_DOWNLOAD_HOST_OR_EXT = Regex(
+        """\.(mp4|mkv|avi|webm|zip|rar|7z|pdf|apk|mp3|flac)(\?|$|#)|pixeldrain|gofile|mediafire|acefile|desudrive|krakenfiles|mega\.nz|drive\.google""",
+        RegexOption.IGNORE_CASE
+    )
+
+    /**
+     * Ultra-compact relevance-ranked DOM serializer so EVERY local model (0.6B–4B) stays well
+     * inside prefill_1024 / maxNumTokens=2048 with ZERO "Input token ids are too long" errors.
+     */
+    fun buildCompactDomContext(goal: String, obs: JSONObject, isOffline: Boolean): String {
+        val tokens = goal.lowercase(Locale.ROOT)
+            .split(Regex("[^a-z0-9]+"))
+            .filter { it.length >= 2 && it !in ACTION_STOPWORDS }
+            .toSet()
+
+        fun scoreText(text: String, href: String, tag: String, type: String, inView: Boolean): Int {
+            val lTxt = text.lowercase(Locale.ROOT)
+            val lHref = href.lowercase(Locale.ROOT)
+            var s = if (inView) 4 else 0
+            if (tag == "input" || tag == "textarea" || type == "search") s += 3
+            if (tag == "button") s += 2
+            if (CLEAN_DOWNLOAD_HOST_OR_EXT.containsMatchIn(lHref)) s += 5
+            for (t in tokens) {
+                if (lTxt.contains(t)) s += 8
+                else if (lHref.contains(t)) s += 5
+            }
+            return s
+        }
+
+        val dlArr = obs.optJSONArray("downloadLinks") ?: JSONArray()
+        val maxDls = if (isOffline) 6 else 10
+        val dlLines = (0 until dlArr.length())
+            .mapNotNull { dlArr.optJSONObject(it) }
+            .sortedByDescending {
+                scoreText(it.optString("text"), it.optString("href"), "a", "", true)
+            }
+            .take(maxDls)
+            .map { d ->
+                val shortHref = d.optString("href").removePrefix("https://").removePrefix("http://").removePrefix("www.").substringBefore('?').take(48)
+                val lbl = d.optString("text").replace(Regex("\\s+"), " ").trim().take(36)
+                "${d.optInt("id")}:dl \"$lbl\" ($shortHref)"
+            }
+
+        val elArr = obs.optJSONArray("elements") ?: JSONArray()
+        val maxEls = if (isOffline) 16 else 36
+        val elLines = (0 until elArr.length())
+            .mapNotNull { elArr.optJSONObject(it) }
+            .sortedByDescending {
+                scoreText(
+                    it.optString("text") + " " + it.optString("placeholder") + " " + it.optString("aria"),
+                    it.optString("href"),
+                    it.optString("tag"),
+                    it.optString("type"),
+                    it.optBoolean("inView", false)
+                )
+            }
+            .take(maxEls)
+            .map { e ->
+                val id = e.optInt("id")
+                val rawTag = e.optString("tag")
+                val tag = when (rawTag) {
+                    "button" -> "btn"
+                    "input" -> if (e.optString("type").isNotBlank()) "in(${e.optString("type")})" else "in"
+                    "textarea" -> "ta"
+                    "select" -> "sel"
+                    else -> rawTag.take(6)
+                }
+                val lbl = (e.optString("text").ifBlank { e.optString("placeholder") }.ifBlank { e.optString("aria") })
+                    .replace(Regex("\\s+"), " ").trim().take(if (isOffline) 38 else 64)
+                val href = e.optString("href")
+                val hrefHint = if (href.isNotBlank() && !isOffline) {
+                    " (${href.removePrefix("https://").removePrefix("http://").removePrefix("www.").substringBefore('?').take(40)})"
+                } else if (href.isNotBlank() && CLEAN_DOWNLOAD_HOST_OR_EXT.containsMatchIn(href)) {
+                    " (${href.removePrefix("https://").substringBefore('/').removePrefix("www.").take(24)})"
+                } else ""
+                "$id:$tag \"$lbl\"$hrefHint"
+            }
+
+        val textCap = if (isOffline) 200 else 500
+        val totalCap = if (isOffline) 1450 else 3400
+        val sb = StringBuilder()
+        sb.append("URL: ").append(obs.optString("url").take(if (isOffline) 90 else 160)).append('\n')
+        sb.append("Title: ").append(obs.optString("title").take(60)).append('\n')
+        if (dlLines.isNotEmpty()) {
+            sb.append("DL:\n").append(dlLines.joinToString("\n")).append('\n')
+        }
+        if (elLines.isNotEmpty()) {
+            sb.append("EL:\n").append(elLines.joinToString("\n")).append('\n')
+        }
+        val bodySnippet = obs.optString("text").replace(Regex("\\s+"), " ").trim().take(textCap)
+        if (bodySnippet.isNotEmpty()) {
+            sb.append("TXT: ").append(bodySnippet)
+        }
+        return sb.toString().take(totalCap)
+    }
+
+    /**
+     * Deterministic 0ms fast-path action selector run BEFORE calling any LLM.
+     * Eliminates slow wait times for unambiguous downloads, exact link matches, and site search inputs.
+     */
+    fun tryFastPathAutopilotAction(
+        goal: String,
+        obs: JSONObject,
+        clickedIds: Set<Int>,
+        typedSearch: Boolean
+    ): ParsedAgentAction? {
+        if (obs.optJSONObject("blocker") != null) return null
+        val lowerGoal = goal.lowercase(Locale.ROOT)
+        val wantsDownload = Regex("\\b(download|unduh)\\b").containsMatchIn(lowerGoal)
+        val contentTokens = lowerGoal
+            .split(Regex("[^a-z0-9]+"))
+            .filter { it.length >= 2 && it !in ACTION_STOPWORDS && it != "episode" && it != "eps" }
+        val episodeNums = Regex("(?:episode|eps|ep)\\s*(\\d+)", RegexOption.IGNORE_CASE)
+            .findAll(goal).map { it.groupValues[1] }.toList()
+
+        // 1. Clean download link fast-path
+        if (wantsDownload) {
+            val dlArr = obs.optJSONArray("downloadLinks") ?: JSONArray()
+            for (i in 0 until dlArr.length()) {
+                val d = dlArr.optJSONObject(i) ?: continue
+                val id = d.optInt("id", -1)
+                if (id <= 0 || id in clickedIds) continue
+                val text = d.optString("text")
+                val href = d.optString("href")
+                if (!CLEAN_DOWNLOAD_HOST_OR_EXT.containsMatchIn(href)) continue
+                val combined = "$text $href".lowercase(Locale.ROOT)
+                val episodeOk = episodeNums.isEmpty() || episodeNums.any { ep ->
+                    Regex("(^|[^0-9])$ep([^0-9]|$)").containsMatchIn(combined)
+                }
+                if (episodeOk) {
+                    return ParsedAgentAction.Click("Aksi cepat unduhan", id, text.take(40))
+                }
+            }
+        }
+
+        val elArr = obs.optJSONArray("elements") ?: JSONArray()
+        var bestLinkScore = 0.0
+        var bestLinkId = -1
+        var bestLinkLabel = ""
+        val navDenyRe = Regex("\\b(home|beranda|login|masuk|daftar|register|privacy|privasi|terms|syarat|contact|kontak|dmca|iklan|ads)\\b", RegexOption.IGNORE_CASE)
+
+        if (contentTokens.size >= 2) {
+            for (i in 0 until elArr.length()) {
+                val e = elArr.optJSONObject(i) ?: continue
+                if (e.optString("tag") != "a") continue
+                val id = e.optInt("id", -1)
+                if (id <= 0 || id in clickedIds) continue
+                val text = e.optString("text").trim()
+                val href = e.optString("href")
+                if (text.isEmpty() || navDenyRe.containsMatchIn(text)) continue
+                val combined = "$text $href".lowercase(Locale.ROOT)
+                val hits = contentTokens.count { combined.contains(it) }
+                val ratio = hits.toDouble() / contentTokens.size.toDouble()
+                if (ratio > bestLinkScore) {
+                    bestLinkScore = ratio
+                    bestLinkId = id
+                    bestLinkLabel = text.take(40)
+                }
+            }
+            if (bestLinkId > 0 && bestLinkScore >= 0.75) {
+                return ParsedAgentAction.Click("Aksi cepat tautan cocok", bestLinkId, bestLinkLabel)
+            }
+        }
+
+        // 3. Search box fast-path (only when no strong link matched yet and haven't typed a search)
+        if (!typedSearch && bestLinkScore < 0.5 && contentTokens.isNotEmpty()) {
+            for (i in 0 until elArr.length()) {
+                val e = elArr.optJSONObject(i) ?: continue
+                if (e.optString("tag") != "input") continue
+                val id = e.optInt("id", -1)
+                if (id <= 0 || id in clickedIds) continue
+                val type = e.optString("type").lowercase(Locale.ROOT)
+                val hint = (e.optString("placeholder") + " " + e.optString("aria")).lowercase(Locale.ROOT)
+                if (type == "search" || Regex("\\b(cari|search|telusuri)\\b").containsMatchIn(hint)) {
+                    val query = contentTokens.joinToString(" ")
+                    if (query.isNotBlank()) {
+                        return ParsedAgentAction.TypeText("Aksi cepat pencarian", id, query, submit = true)
+                    }
+                }
+            }
+        }
+
+        return null
+    }
+
     fun shouldExecuteImmediately(modeName: String, isClear: Boolean): Boolean = when (modeName.uppercase(Locale.ROOT)) {
         "TURBO" -> true
         "CONFIRM" -> false

@@ -4,6 +4,10 @@ import android.content.SharedPreferences
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -38,6 +42,15 @@ data class ChatMessage(
     val role: String,
     val content: String,
     val imageBase64Jpeg: String? = null
+)
+
+data class AiCallTelemetry(
+    val modelName: String,
+    val roleTag: String,
+    val tokensGenerated: Int = 0,
+    val tokensPerSec: Double = 0.0,
+    val elapsedMs: Long = 0L,
+    val stage: String = ""
 )
 
 class ModelStore(
@@ -78,12 +91,12 @@ class ModelStore(
 
     fun hasModelForRole(settings: BrowserSettings, role: Int): Boolean {
         val primaryId = settings.primaryModelFor(role)
-        val backupId = settings.backupModelFor(role)
-        if (entries.containsKey(primaryId) || entries.containsKey(backupId)) return true
+        val backupIds = settings.backupsFor(role)
+        if (entries.containsKey(primaryId) || backupIds.any { entries.containsKey(it) }) return true
         val local = localEngine
         if (local != null) {
             if (LocalModelCatalog.isLocalModelId(primaryId) && local.isDownloaded(primaryId)) return true
-            if (LocalModelCatalog.isLocalModelId(backupId) && local.isDownloaded(backupId)) return true
+            if (backupIds.any { LocalModelCatalog.isLocalModelId(it) && local.isDownloaded(it) }) return true
             if (local.downloadedModelConfigs().isNotEmpty()) return true
         }
         return entries.isNotEmpty()
@@ -185,7 +198,11 @@ class ModelStore(
         val all = listAllSelectableModels()
         val byId = all.associateBy { it.id }
         byId[settings.primaryModelFor(role)]?.let { add(it) }
-        byId[settings.backupModelFor(role)]?.let { if (none { ex -> ex.id == it.id }) add(it) }
+        settings.backupsFor(role).forEach { bId ->
+            byId[bId]?.let { candidate ->
+                if (none { ex -> ex.id == candidate.id }) add(candidate)
+            }
+        }
         // Fallback smoothly to any other configured cloud or downloaded offline model
         if (isEmpty()) all.firstOrNull()?.let { add(it) }
     }
@@ -196,11 +213,21 @@ class ModelStore(
         temperature: Double = 0.2,
         maxOutputTokens: Int = 384,
         allowThinking: Boolean = false,
-        onPartialText: ((String) -> Unit)? = null
+        onPartialText: ((String) -> Unit)? = null,
+        onTelemetry: ((AiCallTelemetry) -> Unit)? = null
     ): String {
         if (candidates.isEmpty()) throw IOException("Belum ada model AI (cloud atau offline). Buka Setelan → Agentic AI.")
         var lastError = "Layanan AI tidak merespons."
-        for (model in candidates) {
+        for ((index, model) in candidates.withIndex()) {
+            val roleTag = if (index == 0) "Utama" else "Cadangan $index"
+            val shortName = model.name.removeSuffix(" (Offline)").take(26)
+            onTelemetry?.invoke(
+                AiCallTelemetry(
+                    modelName = shortName,
+                    roleTag = roleTag,
+                    stage = if (index == 0) "Menganalisis…" else "Pindah ke $roleTag…"
+                )
+            )
             try {
                 if (LocalModelCatalog.isLocalModelId(model.id)) {
                     val local = localEngine ?: throw RetryableAiException("Engine offline tidak tersedia.")
@@ -213,16 +240,26 @@ class ModelStore(
                         temperature = temperature,
                         maxOutputTokens = maxOutputTokens,
                         allowThinking = allowThinking,
-                        onPartialText = onPartialText
+                        onPartialText = onPartialText,
+                        onTelemetry = { tok, tps, ms, stage ->
+                            onTelemetry?.invoke(AiCallTelemetry(shortName, roleTag, tok, tps, ms, stage))
+                        }
                     )
                 }
-                return LocalLlmEngine.stripThinkingTags(callSingleModel(model, messages, temperature))
+                return LocalLlmEngine.stripThinkingTags(
+                    callSingleModel(model, roleTag, shortName, messages, temperature, onPartialText, onTelemetry)
+                )
             } catch (e: RetryableAiException) {
                 lastError = e.message ?: lastError
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Throwable) {
                 lastError = e.message ?: lastError
+            }
+            if (index < candidates.lastIndex) {
+                onTelemetry?.invoke(
+                    AiCallTelemetry(shortName, roleTag, stage = "Gagal → Cadangan ${index + 1}")
+                )
             }
         }
         throw IOException(lastError)
@@ -232,13 +269,19 @@ class ModelStore(
 
     private suspend fun callSingleModel(
         config: ModelConfig,
+        roleTag: String,
+        shortName: String,
         messages: List<ChatMessage>,
-        temperature: Double
+        temperature: Double,
+        onPartialText: ((String) -> Unit)?,
+        onTelemetry: ((AiCallTelemetry) -> Unit)?
     ): String = withContext(Dispatchers.IO) {
         val apiKey = decrypt(config.encryptedKey)
+        val wantStream = onPartialText != null || onTelemetry != null
         val payload = JSONObject().apply {
             put("model", config.model)
             put("temperature", temperature)
+            if (wantStream) put("stream", true)
             val msgArray = JSONArray()
             messages.forEach { msg ->
                 if (msg.imageBase64Jpeg != null) {
@@ -260,64 +303,145 @@ class ModelStore(
             put("messages", msgArray)
         }.toString().toByteArray(StandardCharsets.UTF_8)
 
-        val conn = (URL(config.endpoint).openConnection() as HttpsURLConnection).apply {
-            instanceFollowRedirects = false
-            connectTimeout = 10_000
-            readTimeout = 45_000
-            doOutput = true
-            requestMethod = "POST"
-            setRequestProperty("Content-Type", "application/json")
-            setRequestProperty("Connection", "keep-alive")
-            setRequestProperty("Authorization", "Bearer $apiKey")
-        }
-
-        suspendCancellableCoroutine { cont ->
-            val resumed = AtomicBoolean(false)
-            cont.invokeOnCancellation {
-                Thread { runCatching { conn.disconnect() } }.start()
+        val startWall = System.currentTimeMillis()
+        var gotFirst = false
+        coroutineScope {
+            val waitTicker = launch {
+                while (isActive && !gotFirst) {
+                    onTelemetry?.invoke(AiCallTelemetry(shortName, roleTag, elapsedMs = System.currentTimeMillis() - startWall, stage = "Menunggu respons…"))
+                    delay(500L)
+                }
             }
             try {
-                conn.outputStream.use { it.write(payload) }
-                val code = conn.responseCode
-                if (code != 200) {
-                    val errText = runCatching {
-                        conn.errorStream?.let { BufferedReader(InputStreamReader(it, StandardCharsets.UTF_8)).readText() }
-                    }.getOrNull()?.take(200).orEmpty()
-                    val msg = "${config.name} · HTTP $code" + if (errText.isNotBlank()) " ($errText)" else ""
-                    if (code in setOf(402, 404, 408, 429) || code >= 500) {
-                        throw RetryableAiException(msg)
+                val conn = (URL(config.endpoint).openConnection() as HttpsURLConnection).apply {
+                    instanceFollowRedirects = false
+                    connectTimeout = 10_000
+                    readTimeout = 45_000
+                    doOutput = true
+                    requestMethod = "POST"
+                    setRequestProperty("Content-Type", "application/json")
+                    setRequestProperty("Connection", "keep-alive")
+                    setRequestProperty("Authorization", "Bearer $apiKey")
+                }
+
+                suspendCancellableCoroutine<String> { cont ->
+                    val resumed = AtomicBoolean(false)
+                    cont.invokeOnCancellation {
+                        Thread { runCatching { conn.disconnect() } }.start()
                     }
-                    throw IOException(msg)
-                }
-                val responseBody = BufferedReader(InputStreamReader(conn.inputStream, StandardCharsets.UTF_8)).use { r ->
-                    val sb = StringBuilder()
-                    var line: String?
-                    while (r.readLine().also { line = it } != null) {
-                        sb.append(line).append('\n')
-                        if (sb.length > 2_000_000) break
+                    try {
+                        conn.outputStream.use { it.write(payload) }
+                        val code = conn.responseCode
+                        if (code != 200) {
+                            val errText = runCatching {
+                                conn.errorStream?.let { BufferedReader(InputStreamReader(it, StandardCharsets.UTF_8)).readText() }
+                            }.getOrNull()?.take(200).orEmpty()
+                            val msg = "${config.name} · HTTP $code" + if (errText.isNotBlank()) " ($errText)" else ""
+                            if (code in setOf(402, 404, 408, 429) || code >= 500) {
+                                throw RetryableAiException(msg)
+                            }
+                            throw IOException(msg)
+                        }
+
+                        val contentType = conn.contentType.orEmpty().lowercase()
+                        val reader = BufferedReader(InputStreamReader(conn.inputStream, StandardCharsets.UTF_8))
+                        val firstLine = reader.readLine() ?: throw RetryableAiException("${config.name} mengembalikan jawaban kosong.")
+
+                        if (contentType.contains("text/event-stream") || firstLine.startsWith("data:")) {
+                            // Live SSE streaming parser (OpenAI-compatible)
+                            val sb = StringBuilder()
+                            var chunks = 0
+                            var firstMs = 0L
+                            var lastEmit = 0L
+                            var lastTel = 0L
+
+                            fun handleLine(rawLine: String) {
+                                if (!rawLine.startsWith("data:")) return
+                                val data = rawLine.removePrefix("data:").trim()
+                                if (data.isEmpty() || data == "[DONE]") return
+                                val obj = runCatching { JSONObject(data) }.getOrNull() ?: return
+                                val delta = obj.optJSONArray("choices")
+                                    ?.optJSONObject(0)
+                                    ?.optJSONObject("delta")
+                                    ?.optString("content", "")
+                                    .orEmpty()
+                                if (delta.isNotEmpty()) {
+                                    val now = System.currentTimeMillis()
+                                    if (!gotFirst) {
+                                        gotFirst = true
+                                        firstMs = now
+                                    }
+                                    chunks++
+                                    sb.append(delta)
+                                    val estTok = maxOf(chunks, sb.length / 4)
+                                    val tps = estTok / (((now - firstMs).coerceAtLeast(100L)) / 1000.0)
+                                    if (onTelemetry != null && now - lastTel >= 150L) {
+                                        lastTel = now
+                                        onTelemetry(AiCallTelemetry(shortName, roleTag, estTok, tps, now - startWall, "Menjawab…"))
+                                    }
+                                    if (onPartialText != null && now - lastEmit >= 90L) {
+                                        lastEmit = now
+                                        onPartialText(LocalLlmEngine.stripThinkingTags(sb.toString()))
+                                    }
+                                }
+                            }
+
+                            handleLine(firstLine)
+                            var line: String?
+                            while (reader.readLine().also { line = it } != null) {
+                                if (sb.length > 500_000) break
+                                handleLine(line!!)
+                            }
+                            reader.close()
+                            val now = System.currentTimeMillis()
+                            val estTok = maxOf(chunks, sb.length / 4)
+                            if (gotFirst) {
+                                val tps = estTok / (((now - firstMs).coerceAtLeast(100L)) / 1000.0)
+                                onTelemetry?.invoke(AiCallTelemetry(shortName, roleTag, estTok, tps, now - startWall, "Selesai"))
+                            }
+                            val content = sb.toString().trim()
+                            if (content.isEmpty()) throw RetryableAiException("${config.name} mengembalikan jawaban kosong.")
+                            if (resumed.compareAndSet(false, true) && cont.isActive) cont.resume(content)
+                        } else {
+                            // Standard non-streaming JSON response
+                            val sb = StringBuilder(firstLine).append('\n')
+                            var line: String?
+                            while (reader.readLine().also { line = it } != null) {
+                                sb.append(line).append('\n')
+                                if (sb.length > 2_000_000) break
+                            }
+                            reader.close()
+                            val root = JSONObject(sb.toString())
+                            val content = root.getJSONArray("choices")
+                                .getJSONObject(0)
+                                .getJSONObject("message")
+                                .optString("content", "")
+                                .trim()
+                            if (content.isEmpty() || content == "null") {
+                                throw RetryableAiException("${config.name} mengembalikan jawaban kosong.")
+                            }
+                            gotFirst = true
+                            val elapsed = (System.currentTimeMillis() - startWall).coerceAtLeast(100L)
+                            val tokens = root.optJSONObject("usage")?.optInt("completion_tokens", 0)
+                                ?.takeIf { it > 0 } ?: maxOf(1, content.length / 4)
+                            onTelemetry?.invoke(AiCallTelemetry(shortName, roleTag, tokens, tokens / (elapsed / 1000.0), elapsed, "Selesai"))
+                            if (resumed.compareAndSet(false, true) && cont.isActive) cont.resume(content)
+                        }
+                    } catch (e: RetryableAiException) {
+                        if (resumed.compareAndSet(false, true) && cont.isActive) cont.resumeWithException(e)
+                    } catch (e: IOException) {
+                        if (resumed.compareAndSet(false, true) && cont.isActive) {
+                            cont.resumeWithException(RetryableAiException("Gagal terhubung ke ${config.name}: ${e.message}"))
+                        }
+                    } catch (e: Throwable) {
+                        if (resumed.compareAndSet(false, true) && cont.isActive) cont.resumeWithException(e)
+                    } finally {
+                        runCatching { conn.disconnect() }
                     }
-                    sb.toString()
                 }
-                val content = JSONObject(responseBody)
-                    .getJSONArray("choices")
-                    .getJSONObject(0)
-                    .getJSONObject("message")
-                    .optString("content", "")
-                    .trim()
-                if (content.isEmpty() || content == "null") {
-                    throw RetryableAiException("${config.name} mengembalikan jawaban kosong.")
-                }
-                if (resumed.compareAndSet(false, true) && cont.isActive) cont.resume(content)
-            } catch (e: RetryableAiException) {
-                if (resumed.compareAndSet(false, true) && cont.isActive) cont.resumeWithException(e)
-            } catch (e: IOException) {
-                if (resumed.compareAndSet(false, true) && cont.isActive) {
-                    cont.resumeWithException(RetryableAiException("Gagal terhubung ke ${config.name}: ${e.message}"))
-                }
-            } catch (e: Throwable) {
-                if (resumed.compareAndSet(false, true) && cont.isActive) cont.resumeWithException(e)
             } finally {
-                runCatching { conn.disconnect() }
+                gotFirst = true
+                waitTicker.cancel()
             }
         }
     }

@@ -47,6 +47,10 @@
 
   // ---------- BRAVE-STYLE COSMETIC AD & STUBBORN OVERLAY CLEANER ----------
   function cleanAds() {
+    // Never strip fixed overlays on Google Search / AI Overview so Google's interactive AI input stays intact
+    if (/(^|\.)google\.(com|co\.id)$/i.test(location.hostname || '')) {
+      return { removed: 0 };
+    }
     let removed = 0;
     const adSelectors = [
       'ins.adsbygoogle',

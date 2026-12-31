@@ -226,6 +226,38 @@ fun AgentHudOverlay(
                                 }
                             }
 
+                            if (!session.isPaused && session.activeModelName.isNotBlank()) {
+                                Spacer(Modifier.height(6.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = if (session.roleTag.isNotBlank()) "${session.activeModelName} · ${session.roleTag}" else session.activeModelName,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    val speedText = when {
+                                        session.tokensPerSec > 0.0 -> "%.1f tok/s · %d tok".format(session.tokensPerSec, session.generatedTokens)
+                                        session.elapsedMs >= 300L -> "%.1f dtk".format(session.elapsedMs / 1000.0)
+                                        else -> ""
+                                    }
+                                    if (speedText.isNotEmpty()) {
+                                        Text(
+                                            text = speedText,
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                                            color = MaterialTheme.colorScheme.primary,
+                                            maxLines = 1,
+                                            modifier = Modifier.padding(start = 8.dp)
+                                        )
+                                    }
+                                }
+                            }
+
                             if (!session.isPaused && session.maxSteps > 0 && session.stepCount > 0) {
                                 Spacer(Modifier.height(6.dp))
                                 LinearProgressIndicator(

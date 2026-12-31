@@ -18,6 +18,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -210,7 +211,7 @@ class LocalLlmEngine(private val context: Context) {
                         instanceFollowRedirects = false
                         connectTimeout = 20_000
                         readTimeout = 45_000
-                        setRequestProperty("User-Agent", "Browtic/0.7.1")
+                        setRequestProperty("User-Agent", "Browtic/0.8.0")
                         if (existingBytes > 0L) setRequestProperty("Range", "bytes=$existingBytes-")
                     }
                     val code = conn.responseCode
@@ -339,7 +340,8 @@ class LocalLlmEngine(private val context: Context) {
         temperature: Double = 0.2,
         maxOutputTokens: Int = 384,
         allowThinking: Boolean = false,
-        onPartialText: ((String) -> Unit)? = null
+        onPartialText: ((String) -> Unit)? = null,
+        onTelemetry: ((tokensGenerated: Int, tokensPerSec: Double, elapsedMs: Long, stage: String) -> Unit)? = null
     ): String = withContext(inferDispatcher) {
         inferMutex.withLock {
             val cleanId = modelId.removePrefix(LocalModelCatalog.LOCAL_ID_PREFIX)
@@ -348,57 +350,120 @@ class LocalLlmEngine(private val context: Context) {
                 throw IOException("Model offline belum diunduh. Buka Setelan → Agentic AI → Model offline.")
             }
 
-            val activeEngine = ensureEngineLoaded(cleanId, file)
-            val convConfig = ConversationConfig(
-                systemInstruction = Contents.of(systemPrompt.take(1200)),
-                samplerConfig = SamplerConfig(
-                    topK = 24,
-                    topP = 0.9,
-                    temperature = temperature.coerceIn(0.05, 0.8),
-                    seed = 0
-                ),
-                maxOutputToken = maxOutputTokens.coerceIn(96, 640),
-                thinkingConfig = if (allowThinking) {
-                    ThinkingConfig(enableThinking = true, thinkingTokenBudget = 160)
-                } else {
-                    ThinkingConfig(enableThinking = false, thinkingTokenBudget = 0)
+            val startWall = System.currentTimeMillis()
+            var stageLabel = if (engine == null || loadedModelId != cleanId) "Memuat model…" else "Prefill…"
+            var gotFirstToken = false
+            val tickerJob = launch {
+                while (isActive && !gotFirstToken) {
+                    onTelemetry?.invoke(0, 0.0, System.currentTimeMillis() - startWall, stageLabel)
+                    delay(400L)
                 }
-            )
-            val conversation = activeEngine.createConversation(convConfig)
+            }
+
             try {
-                val sb = StringBuilder()
-                var lastEmit = 0L
-                withTimeout(45_000L) {
-                    conversation.sendMessageStream(userPrompt.take(4000)).collect { chunk ->
-                        val textParts = chunk.contents.contents
-                            .filterIsInstance<Content.Text>()
-                        if (textParts.isNotEmpty()) {
-                            textParts.forEach { sb.append(it.text) }
-                            val now = System.currentTimeMillis()
-                            if (onPartialText != null && now - lastEmit >= 90L) {
-                                val cleaned = stripThinkingTags(sb.toString())
-                                if (cleaned.isNotEmpty()) {
-                                    lastEmit = now
-                                    onPartialText(cleaned)
+                val activeEngine = ensureEngineLoaded(cleanId, file)
+                stageLabel = "Prefill…"
+
+                // Safe budget caps so local models never hit "Input token ids are too long" inside 2048 context
+                val safeSys = systemPrompt.take(650)
+                val primaryUser = userPrompt.take(2200)
+                val primaryMaxOut = maxOutputTokens.coerceIn(96, 512)
+
+                suspend fun runAttempt(promptText: String, maxOut: Int): String {
+                    val convConfig = ConversationConfig(
+                        systemInstruction = Contents.of(safeSys),
+                        samplerConfig = SamplerConfig(
+                            topK = 24,
+                            topP = 0.9,
+                            temperature = temperature.coerceIn(0.05, 0.8),
+                            seed = 0
+                        ),
+                        maxOutputToken = maxOut,
+                        thinkingConfig = if (allowThinking) {
+                            ThinkingConfig(enableThinking = true, thinkingTokenBudget = 128)
+                        } else {
+                            ThinkingConfig(enableThinking = false, thinkingTokenBudget = 0)
+                        }
+                    )
+                    val conversation = activeEngine.createConversation(convConfig)
+                    try {
+                        val sb = StringBuilder()
+                        var lastEmit = 0L
+                        var lastTel = 0L
+                        var firstTokenMs = 0L
+                        var chunkCount = 0
+                        withTimeout(45_000L) {
+                            conversation.sendMessageStream(promptText).collect { chunk ->
+                                val textParts = chunk.contents.contents
+                                    .filterIsInstance<Content.Text>()
+                                if (textParts.isNotEmpty()) {
+                                    val now = System.currentTimeMillis()
+                                    if (!gotFirstToken) {
+                                        gotFirstToken = true
+                                        firstTokenMs = now
+                                    }
+                                    chunkCount++
+                                    textParts.forEach { sb.append(it.text) }
+                                    val estTokens = maxOf(chunkCount, sb.length / 4)
+                                    val decodeSec = ((now - firstTokenMs).coerceAtLeast(100L)) / 1000.0
+                                    val tps = estTokens / decodeSec
+                                    if (onTelemetry != null && now - lastTel >= 150L) {
+                                        lastTel = now
+                                        onTelemetry(estTokens, tps, now - startWall, "Menjawab…")
+                                    }
+                                    if (onPartialText != null && now - lastEmit >= 90L) {
+                                        val cleaned = stripThinkingTags(sb.toString())
+                                        if (cleaned.isNotEmpty()) {
+                                            lastEmit = now
+                                            onPartialText(cleaned)
+                                        }
+                                    }
                                 }
                             }
                         }
+                        val now = System.currentTimeMillis()
+                        val estTokens = maxOf(chunkCount, sb.length / 4)
+                        if (gotFirstToken) {
+                            val decodeSec = ((now - firstTokenMs).coerceAtLeast(100L)) / 1000.0
+                            onTelemetry?.invoke(estTokens, estTokens / decodeSec, now - startWall, "Selesai")
+                        }
+                        val result = stripThinkingTags(sb.toString())
+                        if (result.isEmpty()) throw IOException("Model offline mengembalikan jawaban kosong.")
+                        return result
+                    } catch (e: CancellationException) {
+                        runCatching { conversation.cancelProcess() }
+                        throw e
+                    } finally {
+                        runCatching { conversation.close() }
                     }
                 }
-                val result = stripThinkingTags(sb.toString())
-                if (result.isEmpty()) throw IOException("Model offline mengembalikan jawaban kosong.")
-                result
-            } catch (e: CancellationException) {
-                runCatching { conversation.cancelProcess() }
-                throw e
-            } catch (t: Throwable) {
-                runCatching { conversation.cancelProcess() }
-                if (t is OutOfMemoryError || t is UnsatisfiedLinkError) {
-                    releaseInternal()
+
+                try {
+                    runAttempt(primaryUser, primaryMaxOut)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (t: Throwable) {
+                    val msg = t.message.orEmpty().lowercase()
+                    if (msg.contains("too long") || msg.contains("token") || msg.contains("context")) {
+                        // Auto-shrink retry ONCE before failing
+                        gotFirstToken = false
+                        stageLabel = "Ringkas konteks…"
+                        onTelemetry?.invoke(0, 0.0, System.currentTimeMillis() - startWall, stageLabel)
+                        try {
+                            runAttempt(userPrompt.take(1000), minOf(primaryMaxOut, 200))
+                        } catch (e2: CancellationException) {
+                            throw e2
+                        } catch (t2: Throwable) {
+                            throw IOException("Konteks halaman terlalu panjang untuk model lokal (${t2.message?.take(60) ?: "melebihi batas token"}).")
+                        }
+                    } else {
+                        if (t is OutOfMemoryError || t is UnsatisfiedLinkError) releaseInternal()
+                        throw IOException("Model lokal gagal memproses (${t.message?.take(60) ?: "kesalahan inferensi"}).")
+                    }
                 }
-                throw IOException("Model lokal gagal memproses (${t.message?.take(60) ?: "memori penuh"}). Coba model lebih ringan.")
             } finally {
-                runCatching { conversation.close() }
+                gotFirstToken = true
+                tickerJob.cancel()
             }
         }
     }

@@ -6,6 +6,7 @@ import android.webkit.WebView
 import id.browtic.mobile.browser.BrowserController
 import id.browtic.mobile.browser.BrowserTab
 import id.browtic.mobile.browser.TabAgentBadge
+import id.browtic.mobile.data.AiCallTelemetry
 import id.browtic.mobile.data.ChatMessage
 import id.browtic.mobile.service.BrowticForegroundService
 import kotlinx.coroutines.CancellationException
@@ -169,6 +170,14 @@ class AgentOrchestrator(
                     allowThinking = false,
                     onPartialText = { partial ->
                         updateAssistantMessage(assistantId, partial, emptyList(), working = true)
+                    },
+                    onTelemetry = { tel ->
+                        if (_state.value.chatMessages.any { it.id == assistantId && it.isWorking && it.text.endsWith("…") }) {
+                            val sec = "%.1f dtk".format(tel.elapsedMs / 1000.0)
+                            val label = if (tel.tokensPerSec > 0) "${tel.modelName} (${tel.roleTag}) · %.1f tok/s…".format(tel.tokensPerSec)
+                            else "${tel.modelName} (${tel.roleTag}) · ${tel.stage} $sec…"
+                            updateAssistantMessage(assistantId, label, emptyList(), working = true)
+                        }
                     }
                 )
                 updateAssistantMessage(assistantId, reply, tab?.url?.takeIf { it.isNotEmpty() }?.let { listOf(it) } ?: emptyList(), working = false)
@@ -236,7 +245,8 @@ class AgentOrchestrator(
                         ),
                         temperature = 0.25,
                         maxOutputTokens = 448,
-                        allowThinking = false
+                        allowThinking = false,
+                        onTelemetry = { tel -> updateSessionTelemetry(tabId, tel) }
                     )
                 }
                 updateAssistantMessage(assistantId, summary, listOf(tab.url), working = false)
@@ -371,7 +381,24 @@ class AgentOrchestrator(
                                 semaphore.withPermit {
                                     if (!currentTab.alive) return@withPermit batchIdx to JSONArray()
                                     val batchArray = JSONArray()
-                                    batch.forEach { batchArray.put(it) }
+                                    batch.forEach { q ->
+                                        if (isOffline) {
+                                            val slim = JSONObject()
+                                                .put("id", q.optInt("id"))
+                                                .put("q", q.optString("question").take(320))
+                                            val opts = q.optJSONArray("options")
+                                            if (opts != null && opts.length() > 0) {
+                                                val slimOpts = JSONArray()
+                                                for (k in 0 until opts.length().coerceAtMost(6)) {
+                                                    slimOpts.put(opts.optString(k).take(80))
+                                                }
+                                                slim.put("o", slimOpts)
+                                            }
+                                            batchArray.put(slim)
+                                        } else {
+                                            batchArray.put(q)
+                                        }
+                                    }
                                     val answers = try {
                                         if (currentTab.url.startsWith("https://demo.invalid/")) {
                                             val isCity = batch.firstOrNull()?.optString("question", "")?.contains("Jepang", ignoreCase = true) == true
@@ -397,7 +424,8 @@ class AgentOrchestrator(
                                                 ),
                                                 temperature = 0.0,
                                                 maxOutputTokens = 320,
-                                                allowThinking = isOffline && primaryId.contains("deepseek", ignoreCase = true)
+                                                allowThinking = isOffline && primaryId.contains("deepseek", ignoreCase = true),
+                                                onTelemetry = { tel -> updateSessionTelemetry(currentTab.id, tel) }
                                             )
                                             AgentActionParser.parseQuizAnswers(raw)
                                         }
@@ -536,6 +564,8 @@ class AgentOrchestrator(
         val job = scope.launch {
             val logs = mutableListOf<AgentStepLog>()
             val userInstructions = mutableListOf<String>()
+            val clickedIds = mutableSetOf<Int>()
+            var typedSearch = false
             var allowLogin = false
             var lastSig = ""
             var repeatCount = 0
@@ -603,16 +633,25 @@ class AgentOrchestrator(
                         break
                     }
 
-                    val reply = askNextAutopilotAction(goal, lang, obs, logs, userInstructions, repeatCount)
-                    val parsed = AgentActionParser.parseAction(reply)
-                    if (parsed == null) {
-                        if (reply.isNotBlank()) {
-                            updateAssistantMessage(assistantId, reply, tab.url.takeIf { it.isNotEmpty() }?.let { listOf(it) } ?: emptyList(), working = false)
-                            browser.showToast("AI tidak bisa melanjutkan langkah otomatis — lihat balasan di Chat AI")
-                        } else {
-                            updateAssistantMessage(assistantId, "Model AI tidak dapat menentukan langkah berikutnya.", tab.url.takeIf { it.isNotEmpty() }?.let { listOf(it) } ?: emptyList(), working = false)
+                    val fast = if (userInstructions.isEmpty() && repeatCount == 0) {
+                        AgentActionParser.tryFastPathAutopilotAction(goal, obs, clickedIds, typedSearch)
+                    } else null
+                    val parsed = if (fast != null) {
+                        updateSessionTelemetry(tabId, AiCallTelemetry("Aksi cepat", "0 ms", stage = "Langsung"))
+                        fast
+                    } else {
+                        val reply = askNextAutopilotAction(tabId, goal, lang, obs, logs, userInstructions, repeatCount)
+                        val p = AgentActionParser.parseAction(reply)
+                        if (p == null) {
+                            if (reply.isNotBlank()) {
+                                updateAssistantMessage(assistantId, reply, tab.url.takeIf { it.isNotEmpty() }?.let { listOf(it) } ?: emptyList(), working = false)
+                                browser.showToast("AI tidak bisa melanjutkan langkah otomatis — lihat balasan di Chat AI")
+                            } else {
+                                updateAssistantMessage(assistantId, "Model AI tidak dapat menentukan langkah berikutnya.", tab.url.takeIf { it.isNotEmpty() }?.let { listOf(it) } ?: emptyList(), working = false)
+                            }
+                            break
                         }
-                        break
+                        p
                     }
 
                     val sig = when (parsed) {
@@ -639,6 +678,7 @@ class AgentOrchestrator(
                             awaitDomInteractive(tab, 4000)
                         }
                         is ParsedAgentAction.Click -> {
+                            clickedIds.add(parsed.id)
                             val lbl = "Klik ${parsed.label.ifBlank { "#${parsed.id}" }}"
                             updateSession(tabId, tab.title, AgentTaskKind.AUTOPILOT, lbl, step, maxSteps)
                             logs.add(AgentStepLog(step, parsed.thought, lbl))
@@ -652,6 +692,7 @@ class AgentOrchestrator(
                             }
                         }
                         is ParsedAgentAction.TypeText -> {
+                            typedSearch = true
                             val lbl = "Mengetik pada kolom #${parsed.id}"
                             updateSession(tabId, tab.title, AgentTaskKind.AUTOPILOT, lbl, step, maxSteps)
                             logs.add(AgentStepLog(step, parsed.thought, lbl))
@@ -846,6 +887,7 @@ class AgentOrchestrator(
     }
 
     private suspend fun askNextAutopilotAction(
+        tabId: Int,
         goal: String,
         lang: String,
         obs: JSONObject,
@@ -855,20 +897,21 @@ class AgentOrchestrator(
     ): String {
         val candidates = browser.modelStore.candidatesForRole(browser.state.value.settings, 0)
         val isOffline = candidates.firstOrNull()?.let { LocalModelCatalog.isLocalModelId(it.id) } == true
-        val histText = logs.takeLast(if (isOffline) 3 else 6).joinToString("\n") { "- [${it.step}] ${it.actionLabel}" }
+        val histText = logs.takeLast(if (isOffline) 3 else 5).joinToString("; ") { "${it.step}:${it.actionLabel.take(28)}" }
         val userFollowUp = if (userInstructions.isNotEmpty()) {
-            "\nArahan lanjutan terbaru dari pengguna (PRIORITAS TINGGI — ikuti persis):\n" +
-                userInstructions.takeLast(4).joinToString("\n") { "- $it" }
+            "\nUser reply: " + userInstructions.takeLast(2).joinToString(" | ") { it.take(120) }
         } else ""
-        val warn = if (repeatCount > 0) "\nPERINGATAN: aksi terakhir berulang $repeatCount kali. Pilih elemen/strategi lain." else ""
+        val warn = if (repeatCount > 0) "\nWARN: last action repeated $repeatCount x, pick another ID." else ""
         val sys = AgentWorkflows.autopilotSystemPrompt(lang, isOffline)
-        val user = "Tujuan: $goal$userFollowUp\nURL: ${obs.optString("url")}\nJudul: ${obs.optString("title")}\nRiwayat:\n$histText$warn\nDownloadLinks: ${obs.optJSONArray("downloadLinks")}\nElemen: ${obs.optJSONArray("elements")}\nTeks: ${obs.optString("text").take(if (isOffline) 550 else 1100)}"
+        val compactDom = AgentActionParser.buildCompactDomContext(goal, obs, isOffline)
+        val user = "Goal: ${goal.take(160)}$userFollowUp\nPrev: $histText$warn\n$compactDom"
         return browser.modelStore.chatCompletion(
             candidates,
             listOf(ChatMessage("system", sys), ChatMessage("user", user)),
             temperature = 0.05,
-            maxOutputTokens = 160,
-            allowThinking = false
+            maxOutputTokens = 140,
+            allowThinking = false,
+            onTelemetry = { tel -> updateSessionTelemetry(tabId, tel) }
         )
     }
 
@@ -996,12 +1039,34 @@ class AgentOrchestrator(
                 sessions = st.sessions + (tabId to TabAgentSessionState(
                     tabId = tabId, title = title.ifBlank { kind.label }, kind = kind,
                     status = status, pausedReason = null, isPaused = false,
-                    stepCount = step, maxSteps = maxSteps, logs = prev?.logs ?: emptyList()
+                    stepCount = step, maxSteps = maxSteps,
+                    activeModelName = prev?.activeModelName.orEmpty(),
+                    roleTag = prev?.roleTag.orEmpty(),
+                    tokensPerSec = prev?.tokensPerSec ?: 0.0,
+                    generatedTokens = prev?.generatedTokens ?: 0,
+                    elapsedMs = prev?.elapsedMs ?: 0L,
+                    logs = prev?.logs ?: emptyList()
                 ))
             )
         }
         browser.updateTabAgentBadge(tabId, TabAgentBadge(true, false, kind, status.take(28)))
         syncForegroundNotification()
+    }
+
+    private fun updateSessionTelemetry(tabId: Int, tel: AiCallTelemetry) {
+        _state.update { st ->
+            val cur = st.sessions[tabId] ?: return@update st
+            st.copy(
+                sessions = st.sessions + (tabId to cur.copy(
+                    status = if (tel.stage.isNotBlank() && !cur.isPaused) tel.stage else cur.status,
+                    activeModelName = tel.modelName,
+                    roleTag = tel.roleTag,
+                    tokensPerSec = tel.tokensPerSec,
+                    generatedTokens = tel.tokensGenerated,
+                    elapsedMs = tel.elapsedMs
+                ))
+            )
+        }
     }
 
     private fun clearSession(tabId: Int) {

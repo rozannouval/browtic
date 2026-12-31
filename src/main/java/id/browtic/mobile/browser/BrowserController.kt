@@ -38,6 +38,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -73,9 +74,20 @@ data class BrowserUiState(
         }
 }
 
+data class StorageSummary(
+    val webCacheBytes: Long = 0L,
+    val aiShaderCacheBytes: Long = 0L,
+    val faviconCacheBytes: Long = 0L,
+    val offlineModelsBytes: Long = 0L
+) {
+    val totalCacheBytes: Long get() = webCacheBytes + aiShaderCacheBytes + faviconCacheBytes
+    val totalBytes: Long get() = totalCacheBytes + offlineModelsBytes
+}
+
 class BrowserController(
     private val appContext: Context,
-    val isIncognito: Boolean
+    val isIncognito: Boolean,
+    private val webViewContext: Context = appContext
 ) {
     private val errHandler = CoroutineExceptionHandler { _, t ->
         android.util.Log.e("BrowticBrowser", "Unhandled coroutine error", t)
@@ -202,17 +214,73 @@ class BrowserController(
 
     fun deleteModel(id: String) {
         modelStore.deleteModel(id)
-        updateSettings { s ->
-            s.copy(
-                role0 = if (s.role0 == id) "" else s.role0,
-                role1 = if (s.role1 == id) "" else s.role1,
-                role2 = if (s.role2 == id) "" else s.role2,
-                backup0 = if (s.backup0 == id) "" else s.backup0,
-                backup1 = if (s.backup1 == id) "" else s.backup1,
-                backup2 = if (s.backup2 == id) "" else s.backup2
-            )
-        }
+        updateSettings { s -> s.removeModelEverywhere(id) }
         emitState()
+    }
+
+    // ---------- Storage & Cache Management ----------
+    suspend fun measureStorage(): StorageSummary = withContext(Dispatchers.IO) {
+        val aiDir = java.io.File(appContext.cacheDir, "litertlm_cache")
+        val favDir = java.io.File(appContext.cacheDir, "favicons")
+        val modelDir = java.io.File(appContext.filesDir, "offline_models")
+        val generalCache = appContext.cacheDir.listFiles()
+            ?.filter { it.name != "litertlm_cache" && it.name != "favicons" }
+            ?.sumOf { dirSize(it) } ?: 0L
+        val webViewCacheDir = java.io.File(appContext.dataDir, "app_webview/Default")
+        val wvCache = listOf("Cache", "Code Cache", "GPUCache")
+            .sumOf { dirSize(java.io.File(webViewCacheDir, it)) }
+        StorageSummary(
+            webCacheBytes = generalCache + wvCache,
+            aiShaderCacheBytes = dirSize(aiDir),
+            faviconCacheBytes = dirSize(favDir),
+            offlineModelsBytes = dirSize(modelDir)
+        )
+    }
+
+    suspend fun clearWebCache() {
+        withContext(Dispatchers.Main.immediate) {
+            rawTabs.firstOrNull { it.webView != null }?.webView?.clearCache(true)
+        }
+        withContext(Dispatchers.IO) {
+            appContext.cacheDir.listFiles()
+                ?.filter { it.name != "litertlm_cache" && it.name != "favicons" }
+                ?.forEach { runCatching { it.deleteRecursively() } }
+            val wvDef = java.io.File(appContext.dataDir, "app_webview/Default")
+            listOf("Cache", "Code Cache", "GPUCache").forEach {
+                runCatching { java.io.File(wvDef, it).deleteRecursively() }
+            }
+        }
+    }
+
+    suspend fun clearAiShaderCache() {
+        localLlmEngine.release()
+        withContext(Dispatchers.IO) {
+            java.io.File(appContext.cacheDir, "litertlm_cache").listFiles()?.forEach {
+                runCatching { it.deleteRecursively() }
+            }
+        }
+    }
+
+    suspend fun clearFaviconCache() {
+        withContext(Dispatchers.IO) {
+            java.io.File(appContext.cacheDir, "favicons").listFiles()?.forEach {
+                runCatching { it.deleteRecursively() }
+            }
+        }
+    }
+
+    suspend fun clearAllCaches() {
+        clearWebCache()
+        clearAiShaderCache()
+        clearFaviconCache()
+    }
+
+    private fun dirSize(f: java.io.File): Long {
+        if (!f.exists()) return 0L
+        if (f.isFile) return f.length()
+        var sum = 0L
+        f.listFiles()?.forEach { sum += dirSize(it) }
+        return sum
     }
 
     // ---------- Find in Page (Chrome-style) ----------
@@ -577,7 +645,10 @@ class BrowserController(
     @SuppressLint("SetJavaScriptEnabled")
     fun ensureWebView(tab: BrowserTab): WebView {
         tab.webView?.let { return it }
-        val wv = WebView(appContext)
+        // Use Activity Context (WindowToken) so Android 14–17 IME/keyboard NEVER auto-dismisses on Google AI Overview!
+        val wv = WebView(webViewContext)
+        wv.isFocusable = true
+        wv.isFocusableInTouchMode = true
         wv.settings.apply {
             domStorageEnabled = true
             useWideViewPort = true

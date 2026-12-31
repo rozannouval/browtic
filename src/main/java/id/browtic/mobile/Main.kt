@@ -58,6 +58,15 @@ open class Main : ComponentActivity() {
         fileChooserCallback = null
     }
 
+    private val defaultBrowserLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        if (Build.VERSION.SDK_INT >= 29) {
+            val rm = getSystemService(RoleManager::class.java)
+            if (rm != null && rm.isRoleHeld(RoleManager.ROLE_BROWSER)) {
+                browser.showToast("Browtic sekarang menjadi browser default.")
+            }
+        }
+    }
+
     private val stabilityHandler = Handler(Looper.getMainLooper())
     private val clearCrashCounter = Runnable {
         getSharedPreferences("stability", MODE_PRIVATE).edit().putInt("quick_crash_count", 0).apply()
@@ -91,7 +100,7 @@ open class Main : ComponentActivity() {
             stabilityHandler.postDelayed(clearCrashCounter, 10_000L)
         }
 
-        browser = BrowserController(applicationContext, isIncognito)
+        browser = BrowserController(applicationContext, isIncognito, webViewContext = this)
         agent = AgentOrchestrator(
             context = applicationContext,
             browser = browser,
@@ -163,13 +172,19 @@ open class Main : ComponentActivity() {
                 onSetDefaultBrowser = {
                     if (Build.VERSION.SDK_INT >= 29) {
                         val rm = getSystemService(RoleManager::class.java)
-                        if (rm.isRoleHeld(RoleManager.ROLE_BROWSER)) {
-                            browser.showToast("Browtic sudah menjadi browser default.")
+                        if (rm != null && rm.isRoleAvailable(RoleManager.ROLE_BROWSER) && !rm.isRoleHeld(RoleManager.ROLE_BROWSER)) {
+                            runCatching {
+                                defaultBrowserLauncher.launch(rm.createRequestRoleIntent(RoleManager.ROLE_BROWSER))
+                            }.onFailure {
+                                runCatching { startActivity(Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)) }
+                            }
                         } else {
-                            runCatching { startActivity(rm.createRequestRoleIntent(RoleManager.ROLE_BROWSER)) }
+                            // Already default (or role unavailable): open Android Default Apps so user can switch browser freely
+                            runCatching { startActivity(Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)) }
+                                .onFailure { browser.showToast("Buka Setelan HP → Aplikasi Default → Browser.") }
                         }
                     } else {
-                        startActivity(Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS))
+                        runCatching { startActivity(Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)) }
                     }
                 },
                 onOpenAutofill = {

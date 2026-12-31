@@ -40,6 +40,11 @@ data class TabAgentSessionState(
     val isPaused: Boolean = false,
     val stepCount: Int = 0,
     val maxSteps: Int = 15,
+    val activeModelName: String = "",
+    val roleTag: String = "",
+    val tokensPerSec: Double = 0.0,
+    val generatedTokens: Int = 0,
+    val elapsedMs: Long = 0L,
     val logs: List<AgentStepLog> = emptyList()
 )
 
