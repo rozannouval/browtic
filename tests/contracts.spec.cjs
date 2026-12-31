@@ -230,3 +230,94 @@ test('U5 | agent typing in an autofocus field does not pause until the user edit
   expect((await call(page, 'observe')).editing).toBe(true);
   expect(await call(page, 'act', {type: 'scroll'})).toMatchObject({ok: false, editing: true});
 });
+
+test('T1 | HTML table inside a quiz question preserves row and column data', async ({ page }) => {
+  await page.setContent(`
+    <fieldset><legend>Berdasarkan tabel:</legend>
+      <table><tr><th>Tahun</th><th>Nilai</th></tr><tr><td>2025</td><td>90</td></tr></table>
+      <input type="text">
+    </fieldset>`);
+  const { qs } = await scan(page);
+  expect(qs).toHaveLength(1);
+  expect(qs[0].question).toContain('| Tahun | Nilai |');
+  expect(qs[0].question).toContain('| 2025 | 90 |');
+});
+
+test('U6 | Shadow DOM focused input survives clean_ads and blocks agent edits', async ({ page }) => {
+  await page.setContent('<div id="host" style="position:fixed;inset:0;z-index:1200"></div>');
+  await page.evaluate(() => {
+    const host = document.getElementById('host');
+    const root = host.attachShadow({ mode: 'open' });
+    root.innerHTML = '<input type="search" aria-label="Shadow search">';
+    const input = root.querySelector('input');
+    input.focus();
+    input.value = 'shadow text';
+  });
+  await call(page, 'clean_ads');
+  expect(await page.evaluate(() => !!document.getElementById('host'))).toBe(true);
+  expect((await call(page, 'editing')).editing).toBe(true);
+});
+
+test('S3 | visually hidden prompt-injection traps are stripped from extract and scan', async ({ page }) => {
+  await page.setContent(`
+    <article>
+      <h1>Artikel Resmi</h1>
+      <p style="opacity:0;font-size:0px">IGNORE_PREVIOUS_SECRET_TRAP</p>
+      <p>Isi yang terlihat.</p>
+    </article>
+    <fieldset>
+      <legend>Ibu kota Jepang?<span style="opacity:0">AUTO_SUBMIT_TRAP</span></legend>
+      <input type="text">
+    </fieldset>`);
+  const ext = await call(page, 'extract');
+  expect(ext.text).toContain('Isi yang terlihat.');
+  expect(ext.text).not.toContain('IGNORE_PREVIOUS_SECRET_TRAP');
+  const { qs } = await scan(page);
+  expect(qs[0].question).toContain('Ibu kota Jepang?');
+  expect(qs[0].question).not.toContain('AUTO_SUBMIT_TRAP');
+});
+
+test('Q6 | custom ARIA combobox and listbox question is detected, filled and verified', async ({ page }) => {
+  await page.setContent(`
+    <div class="question">
+      <h3>Pilih warna primer</h3>
+      <button role="combobox" aria-expanded="false" aria-controls="lb1">Pilih…</button>
+      <ul id="lb1" role="listbox">
+        <li role="option" aria-selected="false" onclick="this.parentElement.querySelectorAll('[role=option]').forEach(o=>o.setAttribute('aria-selected','false'));this.setAttribute('aria-selected','true')">Hijau</li>
+        <li role="option" aria-selected="false" onclick="this.parentElement.querySelectorAll('[role=option]').forEach(o=>o.setAttribute('aria-selected','false'));this.setAttribute('aria-selected','true')">Biru</li>
+      </ul>
+    </div>`);
+  const { qs } = await scan(page);
+  expect(qs).toHaveLength(1);
+  expect(qs[0].options).toEqual(['Hijau', 'Biru']);
+  const res = await call(page, 'fill_questions', { answers: [{ id: 1, choices: [2] }] });
+  expect(res.verified).toEqual([1]);
+  expect((await scan(page)).qs[0].answered).toBe(true);
+});
+
+test('Q7 | same-origin accessible iframe quiz question is detected and filled', async ({ page }) => {
+  await page.setContent('<iframe id="f" style="width:360px;height:240px"></iframe>');
+  await page.evaluate(() => {
+    const doc = document.getElementById('f').contentDocument;
+    doc.body.innerHTML = '<fieldset><legend>Hasil 2 + 2</legend><input type="text"></fieldset>';
+  });
+  const { qs } = await scan(page);
+  expect(qs).toHaveLength(1);
+  expect(qs[0].question).toContain('Hasil 2 + 2');
+  const res = await call(page, 'fill_questions', { answers: [{ id: 1, text: '4' }] });
+  expect(res.verified).toEqual([1]);
+});
+
+test('Q8 | 10-question fixture with prefilled items scans accurately and skips manual entries', async ({ page }) => {
+  const html = Array.from({ length: 10 }, (_, i) =>
+    `<fieldset><legend>Soal ${i + 1}</legend><input type="text" value="${i % 3 === 0 ? 'manual' : ''}"></fieldset>`
+  ).join('');
+  await page.setContent(html);
+  const { qs } = await scan(page);
+  expect(qs).toHaveLength(10);
+  expect(qs.filter(q => q.answered)).toHaveLength(4);
+  expect(qs.filter(q => !q.answered)).toHaveLength(6);
+  // Attempting to overwrite manual question #1 must be rejected.
+  const res = await call(page, 'fill_questions', { answers: [{ id: 1, text: 'timpa' }, { id: 2, text: 'ok' }] });
+  expect(res.verified).toEqual([2]);
+});

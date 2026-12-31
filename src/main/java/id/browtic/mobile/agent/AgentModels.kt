@@ -10,6 +10,38 @@ enum class AgentTaskKind(val label: String) {
     CHAT("Chat AI")
 }
 
+enum class TaskStatus(val label: String) {
+    READY("Siap"),
+    RUNNING("Berjalan"),
+    PAUSED("Dijeda"),
+    NEEDS_USER("Menunggu Anda"),
+    RECOVERING("Memulihkan"),
+    COMPLETED("Selesai"),
+    PARTIAL("Sebagian"),
+    FAILED("Gagal"),
+    CANCELLED("Dibatalkan");
+
+    val isActive: Boolean get() = this == RUNNING || this == PAUSED || this == NEEDS_USER || this == RECOVERING
+
+    companion object {
+        fun fromWire(raw: String): TaskStatus =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: READY
+    }
+}
+
+data class TaskCompletionReport(
+    val status: TaskStatus,
+    val totalDetected: Int,
+    val totalTarget: Int,
+    val verifiedFilled: Int,
+    val skippedManual: Int,
+    val unanswered: Int,
+    val failed: Int,
+    val needsReview: Int,
+    val failureReasons: List<String> = emptyList(),
+    val note: String = ""
+)
+
 enum class ChatRole { USER, ASSISTANT }
 
 enum class AgentHudMode { EXPANDED, MINIMIZED_ORB, HIDDEN }
@@ -36,10 +68,14 @@ data class TabAgentSessionState(
     val title: String,
     val kind: AgentTaskKind,
     val status: String,
+    val runId: String = "",
+    val taskStatus: TaskStatus = TaskStatus.RUNNING,
     val pausedReason: String? = null,
     val isPaused: Boolean = false,
     val stepCount: Int = 0,
     val maxSteps: Int = 15,
+    val verifiedCount: Int = 0,
+    val targetCount: Int = 0,
     val activeModelName: String = "",
     val roleTag: String = "",
     val tokensPerSec: Double = 0.0,
@@ -68,6 +104,7 @@ data class AgentUiState(
     val hudMode: AgentHudMode = AgentHudMode.EXPANDED,
     val chatMessages: List<AiChatMessage> = emptyList(),
     val reports: List<AgentReport> = emptyList(),
+    val pendingCheckpoints: List<SavedCheckpointSummary> = emptyList(),
     val detectedLanguageHint: String = "Indonesia",
     val activeSummarySheet: AgentReport? = null,
     val pendingApproval: PendingAutopilotApproval? = null

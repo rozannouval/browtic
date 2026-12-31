@@ -28,6 +28,7 @@ import id.browtic.mobile.agent.QuizOptions
 import id.browtic.mobile.browser.BrowserController
 import id.browtic.mobile.ui.AppOverlay
 import id.browtic.mobile.ui.BrowticApp
+import id.browtic.mobile.ui.flutter.BrowserEngineHost
 import id.browtic.mobile.ui.screens.SettingsPage
 
 open class Main : ComponentActivity() {
@@ -83,7 +84,9 @@ open class Main : ComponentActivity() {
         val goal = data.getStringExtra("goal").orEmpty()
         when (kind) {
             "quiz" -> agent.startSolveQuiz(tab.id, options = QuizOptions(
-                data.getStringExtra("all") == "true", data.getStringExtra("limit")?.toIntOrNull()
+                allPages = data.getStringExtra("all") == "true",
+                limit = data.getStringExtra("limit")?.toIntOrNull(),
+                write = data.getStringExtra("write") != "false"
             ))
             "correct" -> if (agent.state.value.sessions[tab.id]?.kind == AgentTaskKind.AUTOPILOT) {
                 agent.resumeWithUserReply(tab.id, goal)
@@ -103,6 +106,7 @@ open class Main : ComponentActivity() {
         agentPanel.launch(Intent(this, AgentActivity::class.java)
             .putExtra("tab", tab.id).putExtra("epoch", tab.navigationEpoch)
             .putExtra("host", Domains.host(tab.url))
+            .putExtra("autoFill", browser.state.value.settings.autoFillQuiz.toString())
             .putExtra("provider", if (tab.url.startsWith("https://demo.invalid/")) "Demo lokal" else agent.quizProvider())
             .putExtra("running", (session != null).toString()))
     }
@@ -293,6 +297,7 @@ open class Main : ComponentActivity() {
         stabilityHandler.removeCallbacks(clearCrashCounter)
         if (::agent.isInitialized) agent.shutdown()
         if (::browser.isInitialized) browser.destroy()
+        BrowserEngineHost.release()
         super.onDestroy()
     }
 }

@@ -21,13 +21,14 @@ fun QuizBar(options: QuizOptions, provider: String, write: Boolean, busy: Boolea
             onStart: () -> Unit, onOptions: () -> Unit) {
     val scope = if (options.allPages) "Dari sini" else "Halaman ini"
     val count = options.limit?.let { "maks. $it" } ?: "semua"
+    val effectiveWrite = options.write && write
     Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             FilledTonalButton(onClick = onStart, enabled = !busy,
                 modifier = Modifier.heightIn(min = 48.dp), contentPadding = PaddingValues(horizontal = 14.dp)) {
                 Icon(Icons.Rounded.AutoAwesome, null, Modifier.size(20.dp))
                 Spacer(Modifier.width(6.dp))
-                Text(if (write) "Isi soal" else "Saran")
+                Text(if (effectiveWrite) "Isi soal" else "Saran")
             }
             TextButton(onClick = onOptions, enabled = !busy, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
                 Column(Modifier.weight(1f).padding(start = 6.dp)) {
@@ -46,6 +47,7 @@ fun QuizBar(options: QuizOptions, provider: String, write: Boolean, busy: Boolea
 fun QuizOptionsSheet(options: QuizOptions, provider: String, write: Boolean,
                      onDismiss: () -> Unit, onApply: (QuizOptions, Boolean) -> Unit) {
     var all by remember { mutableStateOf(options.allPages) }
+    var autoFill by remember { mutableStateOf(options.write && write) }
     var value by remember { mutableStateOf(options.limit?.toString().orEmpty()) }
     val valid = value.isEmpty() || (value.all { it in '0'..'9' } && (value.toIntOrNull() ?: 0) > 0)
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
@@ -60,6 +62,20 @@ fun QuizOptionsSheet(options: QuizOptions, provider: String, write: Boolean,
                 }
                 Switch(checked = all, onCheckedChange = { all = it })
             }
+            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                SegmentedButton(
+                    selected = autoFill,
+                    onClick = { autoFill = true },
+                    shape = SegmentedButtonDefaults.itemShape(0, 2),
+                    label = { Text("Isi otomatis") }
+                )
+                SegmentedButton(
+                    selected = !autoFill,
+                    onClick = { autoFill = false },
+                    shape = SegmentedButtonDefaults.itemShape(1, 2),
+                    label = { Text("Hanya saran") }
+                )
+            }
             OutlinedTextField(value, { value = it }, modifier = Modifier.fillMaxWidth(), singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 label = { Text("Maksimal soal kosong") }, placeholder = { Text("Semua") }, isError = !valid,
@@ -67,14 +83,14 @@ fun QuizOptionsSheet(options: QuizOptions, provider: String, write: Boolean,
             Text(provider, style = MaterialTheme.typography.titleSmall)
             Text(if ((provider.startsWith("Cloud") || provider.startsWith("Laptop"))) "Teks, opsi dan gambar soal yang terbaca akan dikirim ke model ini."
                 else "Soal bergambar memerlukan model yang dapat membaca gambar.")
-            Text("Jawaban yang sudah ada dilewati. Periksa hasil dan kirim sendiri.",
+            Text("Jawaban yang sudah ada dilewati. Verifikasi memastikan isi kolom, bukan kebenaran jawaban. Periksa dan kirim sendiri.",
                 style = MaterialTheme.typography.bodyMedium)
             Button(enabled = valid, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                onClick = { onApply(QuizOptions(all, value.toIntOrNull()), true) }) {
-                Text(if (write) "Mulai mengisi" else "Buat saran")
+                onClick = { onApply(QuizOptions(all, value.toIntOrNull(), autoFill), true) }) {
+                Text(if (autoFill) "Mulai mengisi" else "Buat saran")
             }
             TextButton(enabled = valid, modifier = Modifier.fillMaxWidth(),
-                onClick = { onApply(QuizOptions(all, value.toIntOrNull()), false) }) { Text("Simpan untuk halaman ini") }
+                onClick = { onApply(QuizOptions(all, value.toIntOrNull(), autoFill), false) }) { Text("Simpan untuk halaman ini") }
         }
     }
 }

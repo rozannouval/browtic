@@ -121,7 +121,8 @@ fun BrowticApp(
         }
     }
 
-    val isEditingSecret = overlay == AppOverlay.Settings(SettingsPage.MODEL_EDIT)
+    val isEditingSecret = overlay == AppOverlay.Settings(SettingsPage.MODEL_EDIT) ||
+        overlay == AppOverlay.Settings(SettingsPage.AGENT)
     LaunchedEffect(isEditingSecret, browser.isIncognito) {
         onSecureFlagChanged(browser.isIncognito || isEditingSecret)
     }
@@ -319,31 +320,31 @@ fun BrowticApp(
                     )
 
                     if (activeTab.isHome) {
-                        androidx.compose.runtime.key(activeTab.id, browserState.profile) {
-                            HomeScreen(
-                                engine = browserState.settings.engine,
-                                autopilotMode = browserState.settings.autopilotMode,
-                                isIncognito = browserState.isIncognito,
-                                shortcuts = browserState.shortcuts,
-                                favicons = favicons,
-                                chatCount = agentState.chatMessages.size,
-                                voiceText = voiceText,
-                                onConsumeVoiceText = onConsumeVoiceText,
-                                onNavigate = { browser.navigate(it) },
-                                onPromptAi = { agent.submitPrompt(it) },
-                                onVoiceClick = onVoiceClick,
-                                onOpenIncognito = onOpenPrivate,
-                                onOpenNormal = onOpenNormal,
-                                onOpenDownloads = { overlay = AppOverlay.Downloads },
-                                onOpenChat = { overlay = AppOverlay.Results },
-                                onOpenTasks = onAgentPanel,
-                                onTogglePinShortcut = { browser.pinOrUnpinShortcut(it) },
-                                onDismissShortcut = { browser.dismissShortcut(it) },
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .background(MaterialTheme.colorScheme.background)
-                            )
-                        }
+                        HomeScreen(
+                            tabId = activeTab.id,
+                            profile = browserState.profile,
+                            engine = browserState.settings.engine,
+                            autopilotMode = browserState.settings.autopilotMode,
+                            isIncognito = browserState.isIncognito,
+                            shortcuts = browserState.shortcuts,
+                            favicons = favicons,
+                            chatCount = agentState.chatMessages.size,
+                            voiceText = voiceText,
+                            onConsumeVoiceText = onConsumeVoiceText,
+                            onNavigate = { browser.navigate(it) },
+                            onPromptAi = { agent.submitPrompt(it) },
+                            onVoiceClick = onVoiceClick,
+                            onOpenIncognito = onOpenPrivate,
+                            onOpenNormal = onOpenNormal,
+                            onOpenDownloads = { overlay = AppOverlay.Downloads },
+                            onOpenChat = { overlay = AppOverlay.Results },
+                            onOpenTasks = onAgentPanel,
+                            onTogglePinShortcut = { browser.pinOrUnpinShortcut(it) },
+                            onDismissShortcut = { browser.dismissShortcut(it) },
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(MaterialTheme.colorScheme.background)
+                        )
                     }
 
                     AgentHudOverlay(
@@ -434,6 +435,7 @@ fun BrowticApp(
                     )
                     AppOverlay.Results -> AiChatScreen(
                         messages = agentState.chatMessages,
+                        checkpoints = agentState.pendingCheckpoints,
                         detectedLanguage = agentState.detectedLanguageHint,
                         hasOpenPage = !activeTab.isHome,
                         onBack = { overlay = AppOverlay.None },
@@ -441,6 +443,8 @@ fun BrowticApp(
                         onSummarizeCurrent = { agent.startSummarize(activeTab.id) },
                         onSolveCurrent = { overlay = AppOverlay.None; quizSheet = true },
                         onOpenUrl = { url -> browser.addTab(url, select = true); overlay = AppOverlay.None },
+                        onResumeCheckpoint = { runId -> agent.resumeCheckpoint(runId); overlay = AppOverlay.None },
+                        onDismissCheckpoint = { runId -> agent.dismissCheckpoint(runId) },
                         onClearAll = { agent.clearReports() },
                         onCopied = { browser.showToast("Disalin ke clipboard") }
                     )
@@ -466,6 +470,30 @@ fun BrowticApp(
                         onUpdateSettings = { browser.updateSettings(it) },
                         onSaveModel = { id, name, url, model, key -> browser.saveModel(id, name, url, model, key) },
                         onDeleteModel = { browser.deleteModel(it) },
+                        onTestModel = { cfg -> browser.modelStore.testConnection(cfg) },
+                        onDiscoverModels = { url, key -> browser.modelStore.discoverModels(url, key) },
+                        onPairSharedHost = { uri ->
+                            id.browtic.mobile.data.SharedAiClient.pair(uri).map { paired ->
+                                browser.modelStore.saveModel(
+                                    id = "shared-${paired.deviceId}",
+                                    name = "Laptop (${paired.model.take(20)})",
+                                    endpoint = paired.endpoint,
+                                    modelId = paired.model,
+                                    plainApiKey = paired.token,
+                                    certPinSha256 = paired.certPinSha256
+                                )
+                                id.browtic.mobile.data.ModelCapabilitiesRegistry.record(
+                                    "shared-${paired.deviceId}",
+                                    id.browtic.mobile.data.ModelCapabilities(
+                                        supportsVision = paired.vision,
+                                        maxContextTokens = paired.maxContext,
+                                        isShared = true
+                                    )
+                                )
+                                browser.emitState()
+                                "Laptop terhubung (${paired.model})"
+                            }
+                        },
                         onStartLocalDownload = { spec ->
                             browser.localLlmEngine.startDownload(spec) { ok, msg ->
                                 browser.emitState()

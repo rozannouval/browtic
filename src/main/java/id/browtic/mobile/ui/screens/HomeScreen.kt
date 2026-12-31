@@ -11,6 +11,8 @@ import id.browtic.mobile.ui.flutter.BrowserPane
 
 @Composable
 fun HomeScreen(
+    tabId: Int = -1,
+    profile: String = "",
     engine: SearchEngine,
     autopilotMode: AutopilotMode,
     isIncognito: Boolean,
@@ -32,9 +34,11 @@ fun HomeScreen(
     modifier: Modifier = Modifier
 ) {
     val sites = if (isIncognito) emptyList() else shortcuts
-    val data = remember(engine, autopilotMode, isIncognito, sites, chatCount, voiceText) {
+    val data = remember(tabId, profile, engine, autopilotMode, isIncognito, sites, chatCount, voiceText) {
         mapOf(
             "page" to "home",
+            "tabId" to tabId,
+            "profile" to profile,
             "engine" to if (engine == SearchEngine.CUSTOM) "Browtic" else engine.label,
             "private" to isIncognito,
             "mode" to autopilotMode.label,

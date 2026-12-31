@@ -38,6 +38,12 @@
         const all = node.querySelectorAll('*');
         for (const el of all) {
           if (el.shadowRoot) visit(el.shadowRoot);
+          if (el.tagName === 'IFRAME') {
+            try {
+              const doc = el.contentDocument;
+              if (doc && doc.body) visit(doc);
+            } catch (_) {}
+          }
         }
       } catch (_) {}
     };
@@ -45,9 +51,84 @@
     return results;
   }
 
+  function deepActiveElement() {
+    let el = document.activeElement;
+    while (el && el.shadowRoot && el.shadowRoot.activeElement) {
+      el = el.shadowRoot.activeElement;
+    }
+    return el;
+  }
+
+  function isHiddenInjectionTrap(el) {
+    if (!el || el.nodeType !== 1) return false;
+    try {
+      const rawStyle = (el.getAttribute('style') || '').toLowerCase().replace(/\s+/g, '');
+      if (rawStyle.includes('display:none') || rawStyle.includes('visibility:hidden') ||
+          rawStyle.includes('opacity:0') || rawStyle.includes('font-size:0') ||
+          rawStyle.includes('clip-path:inset(100%)') || rawStyle.includes('clip:rect(0')) {
+        return true;
+      }
+      if (/left:-\d{3,4}px|top:-\d{3,4}px|text-indent:-\d{3,4}px/.test(rawStyle)) return true;
+      const st = window.getComputedStyle(el);
+      if (st) {
+        if (st.display === 'none' || st.visibility === 'hidden') return true;
+        const op = parseFloat(st.opacity);
+        if (!Number.isNaN(op) && op <= 0.02) return true;
+        const fs = parseFloat(st.fontSize);
+        if (!Number.isNaN(fs) && fs <= 0.5) return true;
+        if (st.position === 'absolute' || st.position === 'fixed') {
+          const left = parseFloat(st.left);
+          const top = parseFloat(st.top);
+          if ((!Number.isNaN(left) && left < -1000) || (!Number.isNaN(top) && top < -1000)) return true;
+        }
+      }
+    } catch (_) {}
+    return false;
+  }
+
+  function stripHiddenTraps(original, clone) {
+    try {
+      const origNodes = original.querySelectorAll('*');
+      const cloneNodes = clone.querySelectorAll('*');
+      const len = Math.min(origNodes.length, cloneNodes.length);
+      for (let i = len - 1; i >= 0; i--) {
+        if (isHiddenInjectionTrap(origNodes[i]) && clone.contains(cloneNodes[i])) {
+          cloneNodes[i].remove();
+        }
+      }
+    } catch (_) {}
+  }
+
+  function serializeTables(clone) {
+    clone.querySelectorAll('table').forEach((table) => {
+      if (!clone.contains(table)) return;
+      const rows = Array.from(table.querySelectorAll('tr')).map((tr) => {
+        const cells = Array.from(tr.querySelectorAll('th, td')).map((td) => clean(td.textContent));
+        return cells.length ? '| ' + cells.join(' | ') + ' |' : '';
+      }).filter(Boolean);
+      if (rows.length > 0) {
+        table.replaceWith(document.createTextNode('\n' + rows.join('\n') + '\n'));
+      }
+    });
+  }
+
   // ---------- BRAVE-STYLE COSMETIC AD & STUBBORN OVERLAY CLEANER ----------
   function cleanAds() {
-    const protectedInput = el => el.contains(document.activeElement) ||
+    const active = deepActiveElement();
+    const containsActive = (el) => {
+      if (!active) return false;
+      if (el.contains(active)) return true;
+      let cur = active;
+      while (cur) {
+        const root = cur.getRootNode && cur.getRootNode();
+        if (root && root.host) {
+          if (el.contains(root.host) || el === root.host) return true;
+          cur = root.host;
+        } else break;
+      }
+      return false;
+    };
+    const protectedInput = el => containsActive(el) ||
       el.matches('input,select,textarea,[contenteditable]') ||
       !!el.querySelector('form,input,select,textarea,[contenteditable],[role="dialog"],[role="textbox"]');
     // Never strip fixed overlays on Google Search / AI Overview so Google's interactive AI input stays intact
@@ -325,13 +406,15 @@
       }
     }
     const clone = source.cloneNode(true);
+    stripHiddenTraps(source, clone);
     clone.querySelectorAll('script, style, noscript, svg, canvas, iframe, nav, footer, aside, [hidden], [aria-hidden="true"], .ads, .advertisement, .cookie-banner, #__browtic_cursor, #__browtic_ring, #__browtic_toast').forEach((n) => n.remove());
+    serializeTables(clone);
     const headings = Array.from(clone.querySelectorAll('h1, h2, h3')).map((h) => clean(h.textContent)).filter((t) => t.length > 2 && t.length < 180).slice(0, 20);
     return {
       title: clean(document.title),
       url: publicUrl(location.href),
       headings,
-      text: publicText(clone).slice(0, 16000),
+      text: clean(clone.textContent).slice(0, 16000),
       linksCount: document.querySelectorAll('a[href]').length
     };
   }
@@ -346,7 +429,8 @@
 
   function publicText(el) {
     const copy = el.cloneNode(true);
-    copy.querySelectorAll('script,style,noscript,input,textarea,select,[contenteditable],[role="textbox"],[hidden]').forEach(n => n.remove());
+    stripHiddenTraps(el, copy);
+    copy.querySelectorAll('script,style,noscript,input,textarea,select,[contenteditable],[role="textbox"],[hidden],[aria-hidden="true"]').forEach(n => n.remove());
     return clean(copy.textContent);
   }
 
@@ -382,8 +466,7 @@
   }
 
   function editing() {
-    let el = document.activeElement;
-    while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement;
+    const el = deepActiveElement();
     if (!el || !el.matches('input,textarea,[contenteditable=true],[role=textbox]')) return false;
     if (el.matches('input[type=button],input[type=radio],input[type=checkbox],input[type=submit]')) return false;
     return !el[agentInput] && !!(el.value || el.innerText);
@@ -538,7 +621,9 @@
     let hasCode = false;
     const codeBlocks = [];
     const clone = root.cloneNode(true);
-    clone.querySelectorAll('script, style, noscript, [hidden], .feedback, .accesshide, .sr-only').forEach((n) => n.remove());
+    stripHiddenTraps(root, clone);
+    clone.querySelectorAll('script, style, noscript, [hidden], [aria-hidden="true"], .feedback, .accesshide, .sr-only').forEach((n) => n.remove());
+    serializeTables(clone);
 
     // Preserve <pre> and multi-line <code> / highlighter blocks verbatim with indentation & newlines!
     const preNodes = Array.from(clone.querySelectorAll('pre, .hljs, .prism, .code-block, .highlight'));
@@ -695,7 +780,7 @@
       el.removeAttribute('data-browtic-next');
     });
 
-    const controlsSel = 'textarea, select, input:not([type]), input[type="text"], input[type="number"], input[type="email"], input[type="radio"], input[type="checkbox"], [contenteditable="true"]';
+    const controlsSel = 'textarea, select, input:not([type]), input[type="text"], input[type="number"], input[type="email"], input[type="radio"], input[type="checkbox"], [contenteditable="true"], [role="combobox"]';
     // NOTE: Do NOT put [role="radiogroup"] directly here so we never drop its parent [role="listitem"] / .Qr7Oae holding the question heading!
     const semanticSel = '.Qr7Oae, .freebirdFormviewerComponentsQuestionBaseRoot, .que, .question, .question-card, .quiz-question, [data-question], [data-question-id], [data-qid], fieldset, [role="listitem"], [class*="question-box" i], [class*="question-item" i], [class*="quiz-item" i], [class*="soal" i], [id*="question-" i], [id*="soal-" i]';
 
@@ -771,7 +856,12 @@
     }
 
     const qs = [];
-    matchedBlocks.sort((a, b) => a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_PRECEDING ? 1 : -1);
+    matchedBlocks.sort((a, b) => {
+      if (a.ownerDocument === b.ownerDocument) {
+        return a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_PRECEDING ? 1 : -1;
+      }
+      return 0;
+    });
     matchedBlocks.forEach((block) => {
       if (block.closest('[role="search"]') || Array.from(block.querySelectorAll(controlsSel)).some(sensitive)) return;
       const qId = qs.length + 1;
@@ -787,6 +877,7 @@
       const nativeRadios = nativeInputs.filter((f) => f.type === 'radio');
       const nativeChecks = nativeInputs.filter((f) => f.type === 'checkbox');
       const nativeSelect = nativeInputs.find((f) => f.tagName === 'SELECT' && !f.multiple);
+      const ariaCombo = nativeInputs.find((f) => f.getAttribute('role') === 'combobox');
       const nativeText = nativeInputs.find((f) => f.tagName === 'TEXTAREA' || f.isContentEditable || ['text', 'number', 'email', ''].includes(f.type));
 
       if (nativeRadios.length >= 2) {
@@ -798,6 +889,21 @@
           return getOptionLabel(f);
         });
         promptInfo = extractQuestionPrompt(block, nativeRadios.map((f) => f.closest('label') || f));
+      } else if (ariaCombo) {
+        const listId = ariaCombo.getAttribute('aria-controls') || ariaCombo.getAttribute('aria-owns');
+        const listRoot = (listId && (block.ownerDocument || document).getElementById(listId)) || block.querySelector('[role="listbox"]');
+        const listOpts = listRoot ? Array.from(listRoot.querySelectorAll('[role="option"]')) : [];
+        if (listOpts.length >= 2) {
+          type = 'custom_radio';
+          optionEls = listOpts;
+          ariaCombo.setAttribute('data-browtic-combo', String(qId));
+          answered = listOpts.some((o) => o.getAttribute('aria-selected') === 'true');
+          options = listOpts.map((o, oi) => {
+            o.setAttribute('data-browtic-opt', `${qId}-${oi + 1}`);
+            return clean(o.textContent || o.getAttribute('aria-label') || `Pilihan ${oi + 1}`);
+          });
+          promptInfo = extractQuestionPrompt(block, [ariaCombo, ...listOpts]);
+        }
       } else if (ariaOptions.length >= 2) {
         const isMulti = ariaOptions.some((o) => o.getAttribute('role') === 'checkbox');
         type = isMulti ? 'custom_multi' : 'custom_radio';
@@ -908,7 +1014,13 @@
   }
 
   function optElsFor(block, id) {
-    return Array.from(block.querySelectorAll(`[data-browtic-opt^="${id}-"]`));
+    const inside = Array.from(block.querySelectorAll(`[data-browtic-opt^="${id}-"]`));
+    if (inside.length > 0) return inside;
+    const combo = block.querySelector(`[data-browtic-combo="${id}"]`);
+    const listId = combo && (combo.getAttribute('aria-controls') || combo.getAttribute('aria-owns'));
+    const listRoot = listId && (block.ownerDocument || document).getElementById(listId);
+    if (listRoot) return Array.from(listRoot.querySelectorAll(`[data-browtic-opt^="${id}-"]`));
+    return inside;
   }
 
   function mediaIn(block, controls) {
@@ -990,6 +1102,10 @@
     if (picks.length > 1 && !first.matches('[type=checkbox],[role=checkbox]')) return false;
     if (write) {
       if (controls.some(selected)) return false;
+      const combo = block.querySelector(`[data-browtic-combo="${answer.id}"]`);
+      if (combo && combo.getAttribute('aria-expanded') === 'false') {
+        try { combo.click(); } catch (_) {}
+      }
       for (const n of picks) {
         const el = controls[n - 1];
         if (!el.isConnected) return false;
@@ -1041,7 +1157,7 @@
     case 'changed': return { changed: stamp() !== payload.before };
     case 'detect_questions': return {
       found: !document.querySelector('input[type=password]') &&
-        !!document.querySelector('.question,.que,[role=radiogroup],input[type=radio],fieldset legend,[role=listitem] [role=textbox],.quiz-question')
+        deepQueryAll('.question,.que,[role=radiogroup],input[type=radio],fieldset legend,[role=listitem] [role=textbox],.quiz-question,[role=combobox]').length > 0
     };
     case 'scan_questions': return scanQuestions();
     case 'question_media': return mediaFor(payload.id);

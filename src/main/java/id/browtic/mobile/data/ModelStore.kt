@@ -35,7 +35,8 @@ data class ModelConfig(
     val name: String,
     val model: String,
     val endpoint: String,
-    val encryptedKey: String
+    val encryptedKey: String,
+    val certPinSha256: String = ""
 )
 
 data class ChatMessage(
@@ -79,7 +80,8 @@ class ModelStore(
                     name = o.optString("name", o.optString("model")),
                     model = o.optString("model"),
                     endpoint = o.optString("url"),
-                    encryptedKey = o.optString("key")
+                    encryptedKey = o.optString("key"),
+                    certPinSha256 = o.optString("pin", "")
                 )
             }
         }
@@ -102,6 +104,7 @@ class ModelStore(
         endpoint: String,
         modelId: String,
         plainApiKey: String,
+        certPinSha256: String = "",
         onFirstModelCreated: (String) -> Unit = {}
     ): ModelConfig {
         val cleanUrl = endpoint.trim()
@@ -118,13 +121,17 @@ class ModelStore(
             existing != null && existing.endpoint == cleanUrl -> existing.encryptedKey
             else -> throw IllegalArgumentException("Masukkan API key untuk endpoint ini.")
         }
+        val finalPin = certPinSha256.trim().lowercase().replace(":", "").ifBlank {
+            if (existing != null && existing.endpoint == cleanUrl) existing.certPinSha256 else ""
+        }
 
         val config = ModelConfig(
             id = targetId,
             name = name.trim().ifBlank { cleanModel }.take(80),
             model = cleanModel,
             endpoint = cleanUrl,
-            encryptedKey = finalEncryptedKey
+            encryptedKey = finalEncryptedKey,
+            certPinSha256 = finalPin
         )
         val wasEmpty = entries.isEmpty()
         entries[targetId] = config
@@ -148,6 +155,7 @@ class ModelStore(
                     .put("model", it.model)
                     .put("url", it.endpoint)
                     .put("key", it.encryptedKey)
+                    .put("pin", it.certPinSha256)
             )
         }
         prefs.edit().putString("models", arr.toString()).apply()
@@ -205,6 +213,123 @@ class ModelStore(
         }
     }
 
+    suspend fun testConnection(config: ModelConfig): ConnectionTestResult = withContext(Dispatchers.IO) {
+        if (LocalModelCatalog.isLocalModelId(config.id)) {
+            val ok = localEngine?.isDownloaded(config.id) == true
+            val caps = ModelCapabilitiesRegistry.inferCapabilities(config).copy(available = ok)
+            return@withContext ConnectionTestResult(
+                ok = ok,
+                latencyMs = 0L,
+                message = if (ok) "Model offline siap digunakan." else "Model offline belum diunduh.",
+                capabilities = caps
+            )
+        }
+        val start = System.currentTimeMillis()
+        try {
+            val apiKey = decrypt(config.encryptedKey)
+            val isShared = config.endpoint.endsWith("/browtic/v1/chat/completions")
+            val probeUrl = if (isShared) {
+                config.endpoint.removeSuffix("/chat/completions") + "/capabilities"
+            } else {
+                config.endpoint.substringBefore("/chat/completions").trimEnd('/') + "/models"
+            }
+            val conn = (URL(probeUrl).openConnection() as HttpsURLConnection).apply {
+                instanceFollowRedirects = false
+                connectTimeout = 6_000
+                readTimeout = 8_000
+                requestMethod = "GET"
+                setRequestProperty("Authorization", "Bearer $apiKey")
+                SharedAiClient.applyPinIfNeeded(this, config.certPinSha256)
+            }
+            try {
+                val code = conn.responseCode
+                val latency = System.currentTimeMillis() - start
+                if (code != 200) {
+                    val errClass = AiErrorClass.fromHttpStatus(code)
+                    return@withContext ConnectionTestResult(false, latency, errClass.userMessage, errorClass = errClass)
+                }
+                val body = BufferedReader(InputStreamReader(conn.inputStream, StandardCharsets.UTF_8)).use { it.readText() }
+                val json = runCatching { JSONObject(body) }.getOrNull()
+                val discovered = buildList {
+                    json?.optJSONArray("models")?.let { arr ->
+                        for (i in 0 until arr.length()) arr.optString(i).takeIf { it.isNotBlank() }?.let(::add)
+                    }
+                    json?.optJSONArray("data")?.let { arr ->
+                        for (i in 0 until arr.length()) {
+                            arr.optJSONObject(i)?.optString("id")?.takeIf { it.isNotBlank() }?.let(::add)
+                        }
+                    }
+                }.distinct().take(25)
+                val caps = ModelCapabilitiesRegistry.inferCapabilities(config).copy(
+                    supportsVision = json?.optBoolean("vision", ModelCapabilitiesRegistry.inferCapabilities(config).supportsVision)
+                        ?: ModelCapabilitiesRegistry.inferCapabilities(config).supportsVision,
+                    maxContextTokens = json?.optInt("maxContext", ModelCapabilitiesRegistry.inferCapabilities(config).maxContextTokens)
+                        ?: ModelCapabilitiesRegistry.inferCapabilities(config).maxContextTokens,
+                    lastLatencyMs = latency,
+                    available = true
+                )
+                ModelCapabilitiesRegistry.record(config.id, caps)
+                ConnectionTestResult(
+                    ok = true,
+                    latencyMs = latency,
+                    message = if (isShared) "Laptop terhubung (${latency} ms)." else "Koneksi berhasil (${latency} ms).",
+                    capabilities = caps,
+                    discoveredModels = discovered
+                )
+            } finally {
+                conn.disconnect()
+            }
+        } catch (e: Throwable) {
+            ConnectionTestResult(
+                ok = false,
+                latencyMs = System.currentTimeMillis() - start,
+                message = "Gagal terhubung: ${e.message?.take(80) ?: "kesalahan jaringan"}",
+                errorClass = AiErrorClass.NETWORK
+            )
+        }
+    }
+
+    suspend fun discoverModels(endpoint: String, plainApiKey: String, certPinSha256: String = ""): Result<List<String>> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                require(isValidHttpsEndpoint(endpoint.trim())) { "Endpoint HTTPS tidak valid." }
+                val clean = endpoint.trim()
+                val probeUrl = if (clean.endsWith("/browtic/v1/chat/completions")) {
+                    clean.removeSuffix("/chat/completions") + "/capabilities"
+                } else {
+                    clean.substringBefore("/chat/completions").trimEnd('/') + "/models"
+                }
+                val conn = (URL(probeUrl).openConnection() as HttpsURLConnection).apply {
+                    instanceFollowRedirects = false
+                    connectTimeout = 6_000
+                    readTimeout = 8_000
+                    requestMethod = "GET"
+                    if (plainApiKey.isNotBlank()) setRequestProperty("Authorization", "Bearer ${plainApiKey.trim()}")
+                    SharedAiClient.applyPinIfNeeded(this, certPinSha256)
+                }
+                try {
+                    val code = conn.responseCode
+                    if (code != 200) throw IOException(AiErrorClass.fromHttpStatus(code).userMessage)
+                    val body = BufferedReader(InputStreamReader(conn.inputStream, StandardCharsets.UTF_8)).use { it.readText() }
+                    val json = JSONObject(body)
+                    val ids = buildList {
+                        json.optJSONArray("models")?.let { arr ->
+                            for (i in 0 until arr.length()) arr.optString(i).takeIf { it.isNotBlank() }?.let(::add)
+                        }
+                        json.optJSONArray("data")?.let { arr ->
+                            for (i in 0 until arr.length()) {
+                                arr.optJSONObject(i)?.optString("id")?.takeIf { it.isNotBlank() }?.let(::add)
+                            }
+                        }
+                    }.distinct().take(40)
+                    if (ids.isEmpty()) throw IOException("Server tidak mengembalikan daftar model.")
+                    ids
+                } finally {
+                    conn.disconnect()
+                }
+            }
+        }
+
     suspend fun chatCompletion(
         candidates: List<ModelConfig>,
         messages: List<ChatMessage>,
@@ -247,6 +372,13 @@ class ModelStore(
                 return LocalLlmEngine.stripThinkingTags(
                     callSingleModel(model, roleTag, shortName, messages, temperature, onPartialText, onTelemetry)
                 )
+            } catch (e: FatalAiException) {
+                // Auth/permission/bad-request on this endpoint: never retry identically,
+                // only try another candidate if it uses a different endpoint.
+                lastError = e.message ?: lastError
+                val curHost = runCatching { URI(model.endpoint).host }.getOrNull()
+                val nextSame = candidates.getOrNull(index + 1)?.let { runCatching { URI(it.endpoint).host }.getOrNull() } == curHost
+                if (nextSame || index == candidates.lastIndex) throw IOException(lastError)
             } catch (e: RetryableAiException) {
                 lastError = e.message ?: lastError
             } catch (e: kotlinx.coroutines.CancellationException) {
@@ -264,6 +396,7 @@ class ModelStore(
     }
 
     private class RetryableAiException(message: String) : IOException(message)
+    private class FatalAiException(message: String) : IOException(message)
 
     private suspend fun callSingleModel(
         config: ModelConfig,
@@ -320,6 +453,7 @@ class ModelStore(
                     setRequestProperty("Content-Type", "application/json")
                     setRequestProperty("Connection", "keep-alive")
                     setRequestProperty("Authorization", "Bearer $apiKey")
+                    SharedAiClient.applyPinIfNeeded(this, config.certPinSha256)
                 }
 
                 suspendCancellableCoroutine<String> { cont ->
@@ -334,11 +468,12 @@ class ModelStore(
                             val errText = runCatching {
                                 conn.errorStream?.let { BufferedReader(InputStreamReader(it, StandardCharsets.UTF_8)).readText() }
                             }.getOrNull()?.take(200).orEmpty()
-                            val msg = "${config.name} · HTTP $code" + if (errText.isNotBlank()) " ($errText)" else ""
-                            if (code in setOf(402, 404, 408, 429) || code >= 500) {
+                            val errClass = AiErrorClass.fromHttpStatus(code)
+                            val msg = "${config.name} · ${errClass.userMessage}" + if (errText.isNotBlank()) " ($errText)" else ""
+                            if (errClass.allowFailover) {
                                 throw RetryableAiException(msg)
                             }
-                            throw IOException(msg)
+                            throw FatalAiException(msg)
                         }
 
                         val contentType = conn.contentType.orEmpty().lowercase()

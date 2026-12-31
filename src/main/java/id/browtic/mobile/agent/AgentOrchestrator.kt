@@ -52,14 +52,20 @@ class AgentOrchestrator(
     }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + errHandler)
     private val jobs = ConcurrentHashMap<Int, Job>()
+    private val activeRunIds = ConcurrentHashMap<Int, String>()
     private val corrections = mutableMapOf<Int, (String) -> Unit>()
     private val confirmedRoutes = mutableMapOf<Pair<String, String>, String>()
     private val resumeSignals = ConcurrentHashMap<Int, CompletableDeferred<String?>>()
+    private val checkpointStore = AgentCheckpointStore(
+        java.io.File(context.filesDir, "agent_checkpoints"),
+        browser.isIncognito
+    )
     private val domScript by lazy { browser.readAsset("agent_dom.js") }
 
     private val _state = MutableStateFlow(
         AgentUiState(
-            detectedLanguageHint = browser.state.value.settings.preferredLanguage.ifBlank { "Indonesia" }
+            detectedLanguageHint = browser.state.value.settings.preferredLanguage.ifBlank { "Indonesia" },
+            pendingCheckpoints = checkpointStore.list(browser.state.value.profile)
         )
     )
     val state: StateFlow<AgentUiState> = _state.asStateFlow()
@@ -67,6 +73,29 @@ class AgentOrchestrator(
     init {
         browser.onAgentForgetTab = { tabId -> stopTab(tabId, silent = true) }
         BrowticForegroundService.onStopAiRequested = { stopAll() }
+    }
+
+    fun refreshCheckpoints() {
+        _state.update { it.copy(pendingCheckpoints = checkpointStore.list(browser.state.value.profile)) }
+    }
+
+    fun dismissCheckpoint(runId: String) {
+        checkpointStore.remove(browser.state.value.profile, runId)
+        refreshCheckpoints()
+    }
+
+    fun resumeCheckpoint(runId: String) {
+        if (browser.isIncognito) return
+        val profile = browser.state.value.profile
+        val restored = checkpointStore.restore(profile, runId) ?: return
+        checkpointStore.remove(profile, runId)
+        refreshCheckpoints()
+        val tab = browser.getTabById(restored.tabId) ?: browser.getActiveTab() ?: return
+        if (restored.intent == "SOLVE_QUIZ") {
+            startSolveQuiz(tab.id, restored.goal.ifBlank { "Lanjutkan soal kosong." })
+        } else {
+            startAutopilot(tab.id, restored.goal)
+        }
     }
 
     /** Automatically learns the user's language/style from every prompt. */
@@ -209,6 +238,10 @@ class AgentOrchestrator(
     fun clearReports() = _state.update { it.copy(reports = emptyList(), chatMessages = emptyList(), activeSummarySheet = null) }
 
     fun startSummarize(tabId: Int = browser.state.value.activeTabId, instruction: String = "Ringkas halaman ini.") {
+        if (jobs[tabId]?.isActive == true) {
+            browser.showToast("Selesaikan tugas di tab ini dahulu.")
+            return
+        }
         if (browser.isIncognito) {
             browser.showToast("Mode AI dinonaktifkan di tab samaran.")
             return
@@ -240,7 +273,7 @@ class AgentOrchestrator(
                     browser.showToast(msg)
                     return@launch
                 }
-                val text = doc?.optString("text", "").orEmpty().trim()
+                val text = CoreBridge.sanitizeUntrusted(doc?.optString("text", "").orEmpty().trim()).text
                 if (text.isEmpty()) {
                     updateAssistantMessage(assistantId, "Konten teks halaman tidak ditemukan.", emptyList(), working = false)
                     return@launch
@@ -251,11 +284,20 @@ class AgentOrchestrator(
                 } else {
                     val candidates = browser.modelStore.candidatesForRole(browser.state.value.settings, 1)
                     val isOffline = candidates.firstOrNull()?.let { LocalModelCatalog.isLocalModelId(it.id) } == true
+                    val sys = AgentWorkflows.summarizeSystemPrompt(lang, isOffline)
+                    val budgeted = CoreBridge.budgetContext(
+                        system = sys,
+                        goal = "$instruction (${tab.title})",
+                        body = text,
+                        maxContextTokens = if (isOffline) 1600 else 6000,
+                        reserveOutputTokens = 448,
+                        preserveTailChars = 260
+                    )
                     browser.modelStore.chatCompletion(
                         candidates,
                         listOf(
-                            ChatMessage("system", AgentWorkflows.summarizeSystemPrompt(lang, isOffline)),
-                            ChatMessage("user", "Instruksi: $instruction\nJudul: ${tab.title}\nURL: ${tab.url}\n\nIsi:\n${text.take(if (isOffline) 3200 else 14000)}")
+                            ChatMessage("system", sys),
+                            ChatMessage("user", budgeted.prompt)
                         ),
                         temperature = 0.25,
                         maxOutputTokens = 448,
@@ -320,11 +362,25 @@ class AgentOrchestrator(
             return
         }
         stopTab(tabId, silent = true)
+        val settings = browser.state.value.settings
+        val runId = "quiz-${UUID.randomUUID().toString().take(8)}"
+        val profile = browser.state.value.profile
+        CoreBridge.startTask(
+            runId = runId,
+            tabId = tabId,
+            profileId = profile,
+            goal = instruction,
+            intent = "SOLVE_QUIZ",
+            mode = browser.state.value.settings.autopilotMode.id,
+            maxSteps = settings.maxQuizPages,
+            targetCount = options.limit ?: 0,
+            incognito = browser.isIncognito
+        )
+        activeRunIds[tabId] = runId
         appendUserMessage(instruction, AgentTaskKind.SOLVE_QUIZ)
         val assistantId = appendAssistantPlaceholder(AgentTaskKind.SOLVE_QUIZ, "Memindai semua soal di halaman…")
-        val settings = browser.state.value.settings
 
-        val candidates = browser.modelStore.candidatesForRole(settings, 2).take(1)
+        val candidates = browser.modelStore.candidatesForRole(settings, 2)
         val local = candidates.firstOrNull()?.let { LocalModelCatalog.isLocalModelId(it.id) } == true
         val origin = Uri.parse(tab.url).let { it.scheme to it.encodedAuthority }
         val job = scope.launch(start = CoroutineStart.LAZY) {
@@ -346,17 +402,38 @@ class AgentOrchestrator(
                     else answer.put("text", "36")
                     return JSONArray().put(answer)
                 }
+                val hasMedia = q.optBoolean("hasMedia")
+                val routed = id.browtic.mobile.data.ModelCapabilitiesRegistry.selectForTask(
+                    candidates = candidates,
+                    requiresVision = hasMedia,
+                    isComplex = batch.any { it.optBoolean("hasCode") }
+                )
                 val prompt = AgentWorkflows.quizSolverSystemPrompt(lang, batch.any { it.optBoolean("hasCode") }, local)
                 val data = batch.map { item ->
                     JSONObject().apply {
-                        for (field in listOf("id", "question", "type", "options")) put(field, item.get(field))
+                        for (field in listOf("id", "question", "type", "options")) {
+                            val rawVal = item.get(field)
+                            if (field == "question" && rawVal is String) {
+                                put(field, CoreBridge.sanitizeUntrusted(rawVal).text)
+                            } else {
+                                put(field, rawVal)
+                            }
+                        }
                     }
                 }
+                val budgeted = CoreBridge.budgetContext(
+                    system = prompt,
+                    goal = instruction,
+                    body = JSONArray(data).toString(),
+                    maxContextTokens = if (local) 1600 else 6000,
+                    reserveOutputTokens = if (local) 256 else 1200,
+                    preserveTailChars = 320
+                )
                 val messages = mutableListOf(
                     ChatMessage("system", prompt),
-                    ChatMessage("user", "$instruction\n${JSONArray(data)}")
+                    ChatMessage("user", budgeted.prompt)
                 )
-                if (q.optBoolean("hasMedia")) {
+                if (hasMedia) {
                     if (local) throw QuizReview("Gambar memerlukan model visual")
                     val images = dom("question_media", JSONObject().put("id", q.getInt("id")))
                         ?.optJSONArray("images")?.objects().orEmpty()
@@ -365,17 +442,20 @@ class AgentOrchestrator(
                         messages.add(ChatMessage("user", "${q.getInt("id")} · ${img.getString("owner")}", img.getString("jpeg")))
                     }
                 }
-                if (local && messages.sumOf { it.content.length } > 3000) {
-                    throw QuizReview("Soal terlalu panjang untuk anggaran lokal")
-                }
                 val raw = browser.modelStore.chatCompletion(
-                    candidates, messages, temperature = 0.0, maxOutputTokens = if (local) 256 else 1500,
+                    routed.ifEmpty { candidates.take(1) },
+                    messages,
+                    temperature = 0.0,
+                    maxOutputTokens = if (local) 256 else 1500,
                     onTelemetry = { updateSessionTelemetry(tabId, it) }
                 )
-                return AgentActionParser.parseQuizAnswers(raw)
+                val parsed = CoreBridge.validateQuizAnswers(batch, rawOutput = raw)
+                return JSONArray(parsed.valid).also { arr ->
+                    parsed.skippedIds.forEach { id -> arr.put(JSONObject().put("id", id).put("skip", true)) }
+                }
             }
             val run = QuizRun(options, settings.maxQuizPages, settings.autoFillQuiz, local, ::dom, ::solve) { status, page ->
-                updateSession(tabId, tab.title, AgentTaskKind.SOLVE_QUIZ, status, page, settings.maxQuizPages)
+                updateSession(tabId, tab.title, AgentTaskKind.SOLVE_QUIZ, status, page, settings.maxQuizPages, runId = runId)
             }
             try {
                 val reason = try {
@@ -385,13 +465,28 @@ class AgentOrchestrator(
                 } catch (_: Exception) {
                     "Sesi atau halaman berubah. Periksa isian."
                 }
-                val summary = run.summary()
-                val detail = "$reason\n${run.report()}\nTinjau sebelum mengirim sendiri."
+                val rep = run.completionReport()
+                CoreBridge.finishTask(
+                    runId = runId,
+                    verifiedCount = rep.verifiedFilled,
+                    targetCount = rep.totalTarget,
+                    skippedCount = rep.skippedManual,
+                    failedCount = rep.failed,
+                    reason = reason
+                )
+                checkpointStore.remove(profile, runId)
+                refreshCheckpoints()
+                val summary = "${rep.status.label} · ${run.summary()}"
+                val statsLine = "Terdeteksi ${rep.totalDetected} · Target ${rep.totalTarget} · Dilewati manual ${rep.skippedManual} · Gagal ${rep.failed} · Tinjau ${rep.needsReview}"
+                val detail = "$reason\n$statsLine\n${run.report()}\nCatatan: verifikasi memastikan isi tersimpan di halaman, bukan kebenaran jawaban. Tinjau sebelum mengirim sendiri."
                 updateAssistantMessage(assistantId, "$summary\n$detail", emptyList(), working = false)
                 addReport(AgentReport(UUID.randomUUID().toString(), summary, detail, emptyList()))
                 browser.showToast("$summary · $reason")
                 postAiDone(summary)
             } catch (e: CancellationException) {
+                CoreBridge.cancelTask(runId)
+                checkpointStore.save(profile, runId)
+                refreshCheckpoints()
                 updateAssistantMessage(assistantId, "Dihentikan · ${run.summary()}", emptyList(), working = false)
                 throw e
             } finally {
@@ -412,6 +507,20 @@ class AgentOrchestrator(
         val settings = browser.state.value.settings
         val maxSteps = settings.maxAgentSteps
 
+        val runId = "nav-${UUID.randomUUID().toString().take(8)}"
+        val profileForRun = browser.state.value.profile
+        CoreBridge.startTask(
+            runId = runId,
+            tabId = tabId,
+            profileId = profileForRun,
+            goal = goal,
+            intent = "NAVIGATE",
+            mode = settings.autopilotMode.id,
+            maxSteps = maxSteps,
+            incognito = browser.isIncognito
+        )
+        activeRunIds[tabId] = runId
+
         val job = scope.launch(start = CoroutineStart.LAZY) {
             val logs = mutableListOf<AgentStepLog>()
             val userInstructions = mutableListOf<String>()
@@ -420,9 +529,11 @@ class AgentOrchestrator(
             var invalidReplies = 0
             var inference: Job? = null
             val run = NavigationRun()
-            var direct = AgentActionParser.directAddress(goal)
-            val initial = Domains.preferred(goal)
-            val profile = browser.state.value.profile
+            val deterministic = CoreBridge.resolveGoal(goal)
+            var triedFallback = false
+            var direct = AgentActionParser.directAddress(goal) ?: deterministic.url.takeIf { deterministic.resolved }
+            val initial = Domains.preferred(goal) ?: deterministic.url.takeIf { deterministic.resolved }
+            val profile = profileForRun
             var lastSig = ""
             var repeatCount = 0
 
@@ -463,6 +574,7 @@ class AgentOrchestrator(
                 val obsolete = inference
                 if (replacement != null) {
                     run.correct(replacement, old)
+                    CoreBridge.correctTask(runId, reply)
                     if (direct != null) direct = replacement
                     userInstructions.clear()
                     logs.clear()
@@ -471,6 +583,7 @@ class AgentOrchestrator(
                     open(replacement)
                 } else {
                     run.revise()
+                    CoreBridge.correctTask(runId, reply)
                     userInstructions.add(reply)
                     if (Domains.changeRequested(reply) && Regex("(?i)domain|situs|website").containsMatchIn(reply)) {
                         tab.loadProblem = LoadProblem.UNREACHABLE
@@ -492,6 +605,28 @@ class AgentOrchestrator(
                     context.getSystemService(android.net.ConnectivityManager::class.java)?.activeNetwork == null
                 }.getOrDefault(false)
                 val cause = if (offline) LoadProblem.OFFLINE else problem
+                val failureClass = when (cause) {
+                    LoadProblem.UNREACHABLE -> "dns"
+                    LoadProblem.MISSING -> "http_404"
+                    LoadProblem.TLS -> "tls"
+                    LoadProblem.OFFLINE -> "offline"
+                    LoadProblem.EMPTY -> "empty"
+                    LoadProblem.MANUAL -> "http_403"
+                }
+                val qRes = CoreBridge.markHostFailure(profile, host, failureClass)
+                if (cause == LoadProblem.MISSING && !triedFallback && deterministic.fallbackUrl.isNotBlank()) {
+                    triedFallback = true
+                    direct = deterministic.fallbackUrl
+                    open(deterministic.fallbackUrl)
+                    return
+                }
+                if (qRes.quarantined) {
+                    CoreBridge.invalidateRoute(profile, host)
+                }
+                if (cause == LoadProblem.TLS) {
+                    pause("Masalah sertifikat TLS di $host. Koneksi dibatalkan demi keamanan Anda.")
+                    return
+                }
                 val decision = run.failure(host, cause)
                 if (decision == NavigationRun.ROOT && direct != null) {
                     pause("Halaman tidak ditemukan di $host. Berikan alamat lengkap yang baru atau buka manual.")
@@ -539,8 +674,10 @@ class AgentOrchestrator(
                 tab.suppressHistory = true
                 tab.navigationAllowed = run::allows
                 corrections[tabId] = { consumeReply(it) }
-                updateSession(tabId, tab.title, AgentTaskKind.AUTOPILOT, "Menemukan tujuan", 0, maxSteps)
-                val destination = direct ?: initial
+                updateSession(tabId, tab.title, AgentTaskKind.AUTOPILOT, "Menemukan tujuan", 0, maxSteps, runId = runId)
+                val cached = CoreBridge.lookupRoute(profile, Domains.host(tab.url).orEmpty(), goal)
+                    ?.takeIf { !CoreBridge.isHostQuarantined(profile, Domains.host(it).orEmpty()) }
+                val destination = cached ?: direct ?: initial
                 if (destination != null) {
                     open(destination)
                 } else if (tab.url.isEmpty()) {
@@ -616,13 +753,35 @@ class AgentOrchestrator(
                         confirmedRoutes[profile to originalHost] = "https://$currentHost"
                     }
                     val requested = direct
-                    if (requested != null && currentHost == (run.preferredHost ?: Domains.host(requested)) &&
-                        (run.preferredHost != null || Uri.parse(requested).path.orEmpty().trimEnd('/') ==
-                            Uri.parse(observedUrl).path.orEmpty().trimEnd('/'))) {
-                        val msg = "Halaman $currentHost terbuka."
-                        updateAssistantMessage(assistantId, msg, listOf(obs.optString("url")), working = false)
-                        browser.showToast(msg)
-                        break
+                    if (requested != null && currentHost == (run.preferredHost ?: Domains.host(requested))) {
+                        val verified = if (deterministic.resolved && run.preferredHost == null) {
+                            CoreBridge.verifyDestination(
+                                url = observedUrl,
+                                title = obs.optString("title"),
+                                text = obs.optString("text"),
+                                expectedHost = deterministic.expectedHost,
+                                expectedTokens = deterministic.expectedTokens,
+                                expectedVersion = deterministic.expectedVersion
+                            ).verified
+                        } else {
+                            run.preferredHost != null || Uri.parse(requested).path.orEmpty().trimEnd('/') ==
+                                Uri.parse(observedUrl).path.orEmpty().trimEnd('/')
+                        }
+                        if (verified) {
+                            CoreBridge.cacheRoute(profile, "", goal, observedUrl)
+                            CoreBridge.finishTask(runId, 1, 1)
+                            checkpointStore.remove(profile, runId)
+                            refreshCheckpoints()
+                            val msg = "Halaman $currentHost terverifikasi."
+                            updateAssistantMessage(assistantId, msg, listOf(obs.optString("url")), working = false)
+                            browser.showToast(msg)
+                            break
+                        } else if (!triedFallback && deterministic.fallbackUrl.isNotBlank()) {
+                            triedFallback = true
+                            direct = deterministic.fallbackUrl
+                            open(deterministic.fallbackUrl)
+                            continue
+                        }
                     }
                     if (requested != null) {
                         consumeReply(pause("Alamat tujuan berubah di $currentHost. Periksa halaman atau masukkan alamat pengganti."))
@@ -639,6 +798,7 @@ class AgentOrchestrator(
                     val fast = if (userInstructions.isEmpty() && repeatCount == 0) {
                         AgentActionParser.tryFastPathAutopilotAction(task, obs, clickedIds, typedSearch)
                     } else null
+                    val taskSnap = CoreBridge.bumpRevision(runId)
                     val parsed = if (fast != null) {
                         updateSessionTelemetry(tabId, AiCallTelemetry("Aksi cepat", "0 ms", stage = "Langsung"))
                         fast
@@ -658,6 +818,7 @@ class AgentOrchestrator(
                             }
                         }
                         if (run.revision != revision || epoch != tab.navigationEpoch || tab.loadProblem != null || _state.value.sessions[tabId]?.isPaused == true) continue
+                        if (taskSnap != null && !CoreBridge.commitResult(runId, taskSnap.first, taskSnap.second, step = step)) continue
                         val p = AgentActionParser.parseAction(reply)
                         if (p == null) {
                             if (++invalidReplies >= 2) {
@@ -670,6 +831,7 @@ class AgentOrchestrator(
                         invalidReplies = 0
                         p
                     }
+                    checkpointStore.save(profile, runId)
 
                     if (tab.url != observedUrl || epoch != tab.navigationEpoch || revision != run.revision || tab.loadProblem != null || _state.value.sessions[tabId]?.isPaused == true) continue
                     if (fast == null) {
@@ -782,6 +944,9 @@ class AgentOrchestrator(
                     tab.navigationAllowed = null
                     corrections.remove(tabId)
                 }
+                CoreBridge.finishTask(runId, if (_state.value.chatMessages.any { it.id == assistantId && !it.isWorking }) 1 else 0, 1)
+                checkpointStore.remove(profile, runId)
+                refreshCheckpoints()
                 run.close()
                 if (_state.value.chatMessages.any { it.id == assistantId && it.isWorking }) {
                     updateAssistantMessage(assistantId, "Navigasi berhenti sebelum tujuan terverifikasi.", emptyList(), working = false)
@@ -938,12 +1103,20 @@ class AgentOrchestrator(
         } else ""
         val warn = if (repeatCount > 0) "\nWARN: last action repeated $repeatCount x, pick another ID." else ""
         val sys = AgentWorkflows.autopilotSystemPrompt(lang, isOffline)
-        val compactDom = AgentActionParser.buildCompactDomContext(goal, obs, isOffline)
-        val header = "Goal: $goal$userFollowUp\nPrev: $histText$warn\n"
-        val user = header + if (isOffline) compactDom.take((2100 - header.length).coerceAtLeast(0)) else compactDom
+        val rawCompactDom = AgentActionParser.buildCompactDomContext(goal, obs, isOffline)
+        val sanitizedDom = CoreBridge.sanitizeUntrusted(rawCompactDom).text
+        val budgeted = CoreBridge.budgetContext(
+            system = sys,
+            goal = goal,
+            history = histText,
+            body = sanitizedDom + userFollowUp + warn,
+            maxContextTokens = if (isOffline) 1600 else 4500,
+            reserveOutputTokens = 160,
+            preserveTailChars = 220
+        )
         return browser.modelStore.chatCompletion(
             candidates,
-            listOf(ChatMessage("system", sys), ChatMessage("user", user)),
+            listOf(ChatMessage("system", sys), ChatMessage("user", budgeted.prompt)),
             temperature = 0.05,
             maxOutputTokens = 140,
             allowThinking = false,
@@ -959,16 +1132,26 @@ class AgentOrchestrator(
         return out
     }
 
-    /** Fast DOM readiness polling (max ~3.5s instead of stalling 12s on slow ad trackers!). */
+    /** Event-driven DOM readiness wait backed by WebViewClient.onPageFinished + bounded timeout. */
     private suspend fun awaitDomInteractive(tab: BrowserTab, maxWaitMs: Long) {
-        val start = System.currentTimeMillis()
-        while (System.currentTimeMillis() - start < maxWaitMs && tab.alive) {
-            if (tab.loadProblem != null || (!tab.isLoading && tab.progress >= 75)) return
-            if (tab.progress >= 45) {
-                val state = evalDom(tab, "ready", JSONObject())?.optString("state")
-                if (state == "interactive" || state == "complete") return
+        if (!tab.alive || tab.loadProblem != null || (!tab.isLoading && tab.progress >= 75)) return
+        val finished = CompletableDeferred<Unit>()
+        val listener: (Int, String) -> Unit = { id, _ ->
+            if (id == tab.id) finished.complete(Unit)
+        }
+        browser.onPageFinishedListeners.add(listener)
+        try {
+            val start = System.currentTimeMillis()
+            while (System.currentTimeMillis() - start < maxWaitMs && tab.alive) {
+                if (tab.loadProblem != null || (!tab.isLoading && tab.progress >= 75) || finished.isCompleted) return
+                if (tab.progress >= 45) {
+                    val state = evalDom(tab, "ready", JSONObject())?.optString("state")
+                    if (state == "interactive" || state == "complete") return
+                }
+                withTimeoutOrNull(250L) { finished.await() }
             }
-            delay(250)
+        } finally {
+            browser.onPageFinishedListeners.remove(listener)
         }
     }
 
@@ -1034,8 +1217,13 @@ class AgentOrchestrator(
 
     private fun pauseForUser(tabId: Int, reason: String) {
         val cur = _state.value.sessions[tabId] ?: return
+        activeRunIds[tabId]?.let { rid ->
+            CoreBridge.transitionTask(rid, TaskStatus.NEEDS_USER, reason = reason)
+            checkpointStore.save(browser.state.value.profile, rid)
+            refreshCheckpoints()
+        }
         // Auto-expand HUD whenever human input is required (CAPTCHA/login/payment)
-        _state.update { it.copy(hudMode = AgentHudMode.EXPANDED, sessions = it.sessions + (tabId to cur.copy(isPaused = true, pausedReason = reason, status = "Menunggu Anda"))) }
+        _state.update { it.copy(hudMode = AgentHudMode.EXPANDED, sessions = it.sessions + (tabId to cur.copy(isPaused = true, taskStatus = TaskStatus.NEEDS_USER, pausedReason = reason, status = "Menunggu Anda"))) }
         browser.updateTabAgentBadge(tabId, TabAgentBadge(true, true, cur.kind, "Tunggu Anda"))
         syncForegroundNotification()
     }
@@ -1067,14 +1255,26 @@ class AgentOrchestrator(
             }
         }
 
-    private fun updateSession(tabId: Int, title: String, kind: AgentTaskKind, status: String, step: Int, maxSteps: Int) {
+    private fun updateSession(
+        tabId: Int,
+        title: String,
+        kind: AgentTaskKind,
+        status: String,
+        step: Int,
+        maxSteps: Int,
+        runId: String = activeRunIds[tabId].orEmpty()
+    ) {
         _state.update { st ->
             val prev = st.sessions[tabId]
+            val taskStatus = if (prev?.isPaused == true) TaskStatus.PAUSED else TaskStatus.RUNNING
             st.copy(
                 sessions = st.sessions + (tabId to TabAgentSessionState(
                     tabId = tabId, title = title.ifBlank { kind.label }, kind = kind,
-                    status = status, pausedReason = prev?.pausedReason, isPaused = prev?.isPaused == true,
+                    status = status, runId = runId, taskStatus = taskStatus,
+                    pausedReason = prev?.pausedReason, isPaused = prev?.isPaused == true,
                     stepCount = step, maxSteps = maxSteps,
+                    verifiedCount = prev?.verifiedCount ?: 0,
+                    targetCount = prev?.targetCount ?: 0,
                     activeModelName = prev?.activeModelName.orEmpty(),
                     roleTag = prev?.roleTag.orEmpty(),
                     tokensPerSec = prev?.tokensPerSec ?: 0.0,
@@ -1106,6 +1306,7 @@ class AgentOrchestrator(
 
     private fun clearSession(tabId: Int) {
         jobs.remove(tabId)
+        activeRunIds.remove(tabId)?.let { CoreBridge.cancelTask(it) }
         resumeSignals.remove(tabId)
         _state.update { it.copy(sessions = it.sessions - tabId) }
         browser.updateTabAgentBadge(tabId, TabAgentBadge())

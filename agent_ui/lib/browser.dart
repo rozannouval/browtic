@@ -1,5 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'screens/chat_screen.dart';
+import 'screens/settings_ai_screen.dart';
+import 'screens/settings_screen.dart';
+import 'screens/tabs_screen.dart';
+import 'theme/browtic_theme.dart';
 
 part 'maintenance.dart';
 
@@ -16,7 +21,9 @@ class BrowserBridge extends StatefulWidget {
 class _BrowserBridgeState extends State<BrowserBridge> {
   Snapshot data = {};
   final icons = <String, Future<Uint8List?>>{};
+  final thumbs = <String, Future<Uint8List?>>{};
   int epoch = 0;
+  int thumbEpoch = 0;
 
   @override
   void initState() {
@@ -28,11 +35,15 @@ class _BrowserBridgeState extends State<BrowserBridge> {
       } else if (call.method == 'icons') {
         icons.clear();
         setState(() => epoch++);
+      } else if (call.method == 'thumbs') {
+        thumbs.clear();
+        setState(() => thumbEpoch++);
       }
     });
     bridge.invokeMapMethod<Object?, Object?>('ready').then((first) {
-      if (mounted && data.isEmpty && first != null)
+      if (mounted && data.isEmpty && first != null) {
         setState(() => data = first);
+      }
     });
   }
 
@@ -53,6 +64,11 @@ class _BrowserBridgeState extends State<BrowserBridge> {
         () => bridge.invokeMethod<Uint8List>('icon', host),
       ),
       iconEpoch: epoch,
+      thumb: (tabId) => thumbs.putIfAbsent(
+        tabId,
+        () => bridge.invokeMethod<Uint8List>('thumb', tabId),
+      ),
+      thumbEpoch: thumbEpoch,
     );
   }
 }
@@ -66,37 +82,49 @@ class BrowserApp extends StatelessWidget {
     required this.send,
     this.icon,
     this.iconEpoch = 0,
+    this.thumb,
+    this.thumbEpoch = 0,
   });
   final Snapshot data;
   final Send send;
   final IconLoader? icon;
   final int iconEpoch;
+  final IconLoader? thumb;
+  final int thumbEpoch;
 
   @override
   Widget build(BuildContext context) {
     final dark = data['dark'] == true;
     final primary = Color(data['primary'] as int? ?? 0xff4358bf);
-    final scheme = ColorScheme.fromSeed(
-      seedColor: primary,
-      brightness: dark ? Brightness.dark : Brightness.light,
-    );
+    final bg = data['background'] == null ? null : Color(data['background'] as int);
+    final page = data['page'] as String? ?? '';
     return MaterialApp(
       debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        useMaterial3: true,
-        colorScheme: scheme.copyWith(primary: primary),
-        scaffoldBackgroundColor: data['background'] == null
-            ? scheme.surface
-            : Color(data['background'] as int),
+      theme: buildBrowticTheme(
+        brightness: dark ? Brightness.dark : Brightness.light,
+        seed: primary,
+        primaryOverride: primary,
+        scaffoldBackground: bg,
       ),
       // The Android host has already applied system bar and keyboard insets.
       home: Scaffold(
         resizeToAvoidBottomInset: false,
-        body: switch (data['page']) {
+        body: switch (page) {
           'home' => _Home(app: this),
           'history' || 'bookmarks' => _Library(app: this),
           'downloads' => _Downloads(app: this),
           'clear' => _ClearData(app: this),
+          'tabs' => TabsScreen(
+              data: data,
+              send: send,
+              thumb: thumb,
+              thumbEpoch: thumbEpoch,
+              favicon: favicon,
+            ),
+          'chat' => ChatScreen(data: data, send: send),
+          'settings_agent' || 'settings_offline' || 'settings_model_edit' =>
+            SettingsAiView(data: data, send: send),
+          _ when page.startsWith('settings_') => SettingsPageView(data: data, send: send),
           _ => const SizedBox.shrink(),
         },
       ),
@@ -189,7 +217,9 @@ class _HomeState extends State<_Home> {
   @override
   void didUpdateWidget(_Home old) {
     super.didUpdateWidget(old);
-    if (private != (old.app.data['private'] == true)) {
+    final tabChanged = widget.app.data['tabId'] != old.app.data['tabId'];
+    final profileChanged = widget.app.data['profile'] != old.app.data['profile'];
+    if (private != (old.app.data['private'] == true) || tabChanged || profileChanged) {
       query.clear();
       ai = false;
     }

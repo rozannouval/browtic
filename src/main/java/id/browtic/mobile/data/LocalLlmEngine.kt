@@ -364,10 +364,17 @@ class LocalLlmEngine(private val context: Context) {
                 val activeEngine = ensureEngineLoaded(cleanId, file)
                 stageLabel = "Prefill…"
 
-                // Never infer from a partial instruction or a truncated set of choices.
+                // Measurable context budgeting in Rust preserving final instructions and code blocks.
                 val safeSys = systemPrompt
-                val primaryUser = userPrompt
                 val primaryMaxOut = maxOutputTokens.coerceIn(96, 512)
+                val primaryUser = id.browtic.mobile.agent.CoreBridge.budgetContext(
+                    system = safeSys,
+                    goal = "",
+                    body = userPrompt,
+                    maxContextTokens = 1750,
+                    reserveOutputTokens = primaryMaxOut,
+                    preserveTailChars = 260
+                ).prompt
 
                 suspend fun runAttempt(promptText: String, maxOut: Int): String {
                     val convConfig = ConversationConfig(
@@ -466,11 +473,20 @@ class LocalLlmEngine(private val context: Context) {
         if (am != null) {
             val info = ActivityManager.MemoryInfo()
             am.getMemoryInfo(info)
+            if (info.lowMemory || (file.length() > 1_000_000_000L && info.availMem < 700L * 1024L * 1024L)) {
+                releaseInternal()
+                throw IOException("Memori RAM tidak cukup untuk model ini. Tutup aplikasi lain atau pilih Qwen 3 0.6B.")
+            }
             if (info.availMem < 650L * 1024L * 1024L) {
                 releaseInternal()
                 System.gc()
             }
         }
+
+        val thermalSevere = if (Build.VERSION.SDK_INT >= 29) {
+            val pm = context.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
+            (pm?.currentThermalStatus ?: 0) >= android.os.PowerManager.THERMAL_STATUS_SEVERE
+        } else false
 
         val gpuProbeLock = File(cacheDir, "gpu_probe_${cleanId}.lock")
         val gpuBlocked = File(cacheDir, "gpu_blocked_${cleanId}.flag")
@@ -482,7 +498,7 @@ class LocalLlmEngine(private val context: Context) {
         }
 
         val attempts = buildList<Pair<String, () -> EngineConfig>> {
-            if (preferGpu && !isEmulator() && !gpuBlocked.exists()) {
+            if (preferGpu && !thermalSevere && !isEmulator() && !gpuBlocked.exists()) {
                 add("GPU" to {
                     EngineConfig(
                         modelPath = file.absolutePath,

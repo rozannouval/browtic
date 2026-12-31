@@ -1,12 +1,37 @@
 // Build the agent separately from the browser. JNI and Flutter assets never enter source control.
-def sdk = System.getenv('FLUTTER_ROOT') ?: 'C:/src/flutter'
 def windows = System.getProperty('os.name').startsWith('Windows')
 def exe = windows ? '.exe' : ''
+def detectFlutterRoot = {
+    def env = System.getenv('FLUTTER_ROOT')
+    if (env && file("$env/bin/cache/engine.stamp").exists()) return env
+    def sep = File.pathSeparator
+    def pathDirs = (System.getenv('PATH') ?: '').split(java.util.regex.Pattern.quote(sep))
+    for (def dir : pathDirs) {
+        def candidate = file("$dir/flutter${windows ? '.bat' : ''}")
+        if (candidate.exists()) {
+            def root = candidate.parentFile?.parentFile
+            if (root && file("$root/bin/cache/engine.stamp").exists()) return root.absolutePath
+        }
+    }
+    return 'C:/src/flutter'
+}
+def sdk = detectFlutterRoot()
 def rev = file("$sdk/bin/cache/engine.stamp").text.trim()
 def archs = ['arm64-v8a': ['aarch64-linux-android', 'android-arm64', 'arm64_v8a']]
 if (project.hasProperty('includeX86')) archs['x86_64'] = ['x86_64-linux-android','android-x64','x86_64']
-def androidSdk = System.getenv('ANDROID_HOME') ?: System.getenv('ANDROID_SDK_ROOT')
-def ndk = System.getenv('ANDROID_NDK_HOME') ?: "$androidSdk/ndk/28.2.13676358"
+def androidSdk = System.getenv('ANDROID_HOME') ?: System.getenv('ANDROID_SDK_ROOT') ?: (windows ? "${System.getenv('LOCALAPPDATA')}/Android/Sdk" : "${System.getenv('HOME')}/Android/Sdk")
+def detectNdk = {
+    def env = System.getenv('ANDROID_NDK_HOME')
+    if (env && file(env).exists()) return env
+    def ndkRoot = file("$androidSdk/ndk")
+    if (ndkRoot.isDirectory()) {
+        def dirs = ndkRoot.listFiles()?.findAll { it.isDirectory() && file("${it.absolutePath}/toolchains/llvm").exists() }
+        dirs?.sort { a, b -> b.name <=> a.name }
+        if (dirs) return dirs[0].absolutePath
+    }
+    return "$androidSdk/ndk/28.2.13676358"
+}
+def ndk = detectNdk()
 def host = windows ? 'windows-x86_64' : (System.getProperty('os.name').contains('Mac') ? 'darwin-x86_64' : 'linux-x86_64')
 def nativeDir = file("$projectDir/build/agent/jni")
 def ui = file('agent_ui')

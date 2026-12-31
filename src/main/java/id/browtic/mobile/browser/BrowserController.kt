@@ -761,6 +761,19 @@ class BrowserController(
                 }
             }
 
+            override fun onReceivedSslError(
+                view: WebView,
+                handler: android.webkit.SslErrorHandler,
+                error: android.net.http.SslError
+            ) {
+                handler.cancel()
+                if (tab.alive && view === tab.webView) {
+                    tab.loadProblem = LoadProblem.TLS
+                    tab.isLoading = false
+                    emitState()
+                }
+            }
+
             override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
                 if (!tab.alive || view !== tab.webView || url == null) return
                 if (url.startsWith("about:") || url.startsWith("data:")) return
@@ -823,12 +836,11 @@ class BrowserController(
                     view.evaluateJavascript("($domScript)('clean_ads', {})", null)
                 }
 
-                // Refresh live tab thumbnail once laid out
+                // Refresh live tab thumbnail silently (do NOT emitState here so focused inputs never recompose)
                 scope.launch {
                     delay(260)
                     if (tab.alive && tab.id == activeTabId) {
                         tab.captureThumbnail()
-                        emitState()
                     }
                 }
                 emitState()
@@ -858,12 +870,17 @@ class BrowserController(
             }
         }
 
+        var lastEmittedProgress = -1
         wv.webChromeClient = object : WebChromeClient() {
             override fun onProgressChanged(view: WebView, newProgress: Int) {
                 if (!tab.alive || view !== tab.webView) return
                 tab.progress = newProgress
                 tab.isLoading = newProgress < 100
-                emitState()
+                // Throttle Compose recompositions during page load to keep keyboard/IME rock solid.
+                if (newProgress == 100 || newProgress <= 15 || kotlin.math.abs(newProgress - lastEmittedProgress) >= 10) {
+                    lastEmittedProgress = newProgress
+                    emitState()
+                }
             }
 
             override fun onReceivedTitle(view: WebView, title: String?) {

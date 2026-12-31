@@ -7,13 +7,16 @@ internal object NativePolicy {
     init { System.loadLibrary("browtic_core") }
     external fun quiz(handle: Long, op: Int, id: Int, flags: Int): Int
     external fun event(run: Long, op: Int, id: Int, value: Int): Int
+    external fun dispatch(cmd: ByteArray, payload: ByteArray): ByteArray
 }
 
 internal enum class LoadProblem(val code: Int, val label: String) {
     UNREACHABLE(1, "Situs tidak merespons"),
     MISSING(2, "Halaman tidak ditemukan"),
     MANUAL(3, "Akses perlu diperiksa"),
-    OFFLINE(4, "Periksa koneksi internet");
+    OFFLINE(4, "Periksa koneksi internet"),
+    TLS(5, "Masalah sertifikat keamanan (TLS)"),
+    EMPTY(6, "Halaman kosong");
 
     companion object {
         fun http(status: Int, path: String) = when {

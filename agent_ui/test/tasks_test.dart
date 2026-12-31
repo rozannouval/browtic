@@ -54,13 +54,15 @@ void main() {
     await t.pumpAndSettle();
     await t.tap(find.byType(Switch));
     await t.enterText(find.byType(TextField), '0');
-    await t.ensureVisible(find.text('Mulai mengerjakan'));
-    await t.tap(find.text('Mulai mengerjakan'));
+    await t.drag(find.byType(ListView), const Offset(0, -300));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Mulai mengisi'));
     await t.pumpAndSettle();
     expect(task, isNull);
     await t.enterText(find.byType(TextField), '5');
-    await t.ensureVisible(find.text('Mulai mengerjakan'));
-    await t.tap(find.text('Mulai mengerjakan'));
-    expect(task, {'kind': 'quiz', 'limit': '5', 'all': 'true'});
+    await t.drag(find.byType(ListView), const Offset(0, -300));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Mulai mengisi'));
+    expect(task, {'kind': 'quiz', 'limit': '5', 'all': 'true', 'write': 'true'});
   });
 }

@@ -1,7 +1,8 @@
 'use strict';
 
 // HTTPS-only bridge for one local, OpenAI-compatible inference process.
-// No page access, arbitrary forwarding, provider key pass-through or request logging.
+// Supports revocable paired devices, single-use pairing codes, capability discovery,
+// and disconnect cancellation. No page access, arbitrary forwarding, or request logging.
 const https = require('node:https');
 const http = require('node:http');
 const { readFileSync } = require('node:fs');
@@ -25,23 +26,117 @@ const request = z.object({
   stream: z.boolean().optional(),
   messages: z.array(z.object({ role: z.enum(['system','user','assistant']), content }).strict()).min(1).max(32),
 }).strict();
+const pairRequest = z.object({
+  code: z.string().min(6).max(64),
+  deviceName: z.string().min(1).max(64).optional(),
+}).strict();
 const MAX = 4 * 1024 * 1024;
 const PATH = '/browtic/v1/chat/completions';
 
-function createHost({ tls, token, model, upstreamPort = 8080 }) {
-  if (!token || token.length < 32 || !model || !Number.isInteger(upstreamPort) || upstreamPort < 1 || upstreamPort > 65535) {
+function discoverUpstreamModels(upstreamPort, fallbackModel) {
+  return new Promise((resolve) => {
+    const req = http.request({
+      method: 'GET', hostname: '127.0.0.1', port: upstreamPort, path: '/v1/models', timeout: 1500,
+    }, (res) => {
+      if (res.statusCode !== 200) { res.resume(); return resolve([fallbackModel]); }
+      const chunks = [];
+      let len = 0;
+      res.on('data', c => { len += c.length; if (len < 131072) chunks.push(c); });
+      res.on('end', () => {
+        try {
+          const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+          const ids = Array.isArray(parsed.data)
+            ? parsed.data.map(x => String(x?.id || '')).filter(Boolean).slice(0, 20)
+            : [];
+          resolve(ids.length > 0 ? ids : [fallbackModel]);
+        } catch {
+          resolve([fallbackModel]);
+        }
+      });
+    });
+    req.once('timeout', () => { req.destroy(); resolve([fallbackModel]); });
+    req.once('error', () => resolve([fallbackModel]));
+    req.end();
+  });
+}
+
+function createHost({ tls, token, model, upstreamPort = 8080, deviceStore = null, vision = false, maxContext = 4096 }) {
+  if ((!token && !deviceStore) || (token && token.length < 32) || !model ||
+      !Number.isInteger(upstreamPort) || upstreamPort < 1 || upstreamPort > 65535) {
     throw new Error('Konfigurasi host tidak lengkap.');
   }
-  const auth = Buffer.from('Bearer ' + token);
+  const staticAuth = token ? Buffer.from('Bearer ' + token) : null;
+  const pairAttempts = new Map();
   let busy = false;
+
+  const isAuthorized = (header) => {
+    const raw = String(header || '');
+    if (staticAuth) {
+      const key = Buffer.from(raw);
+      if (key.length === staticAuth.length && timingSafeEqual(key, staticAuth)) return true;
+    }
+    if (deviceStore && raw.startsWith('Bearer ')) {
+      return Boolean(deviceStore.verifyBearer(raw.slice(7)));
+    }
+    return false;
+  };
+
   const server = https.createServer({ ...tls, minVersion: 'TLSv1.2', requestTimeout: 15000, headersTimeout: 10000 },
     async (req, res) => {
       const fail = status => { res.writeHead(status, { Connection: 'close' }); res.end(); };
-      const key = Buffer.from(req.headers.authorization || '');
-      if (key.length !== auth.length || !timingSafeEqual(key, auth)) return fail(401);
+
+      // Single-use pairing endpoint (rate-limited per client IP, no prior Bearer required).
+      if (req.url === '/browtic/v1/pair' && req.method === 'POST') {
+        if (!deviceStore) return fail(404);
+        const ip = String(req.socket.remoteAddress || 'unknown');
+        const now = Date.now();
+        const history = (pairAttempts.get(ip) || []).filter(t => now - t < 60_000);
+        if (history.length >= 5) return fail(429);
+        history.push(now);
+        pairAttempts.set(ip, history);
+        if (!/^application\/json\b/i.test(req.headers['content-type'] || '')) return fail(415);
+        try {
+          const chunks = [];
+          let len = 0;
+          for await (const part of req) {
+            len += part.length;
+            if (len > 4096) return fail(413);
+            chunks.push(part);
+          }
+          const parsed = pairRequest.safeParse(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+          if (!parsed.success) return fail(400);
+          const issued = deviceStore.redeemPairing(parsed.data.code, parsed.data.deviceName || 'Browtic Android', now);
+          if (!issued) return fail(401);
+          res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+          return res.end(JSON.stringify({
+            deviceId: issued.deviceId,
+            token: issued.token,
+            model,
+            capabilities: { version: 2, model, vision: Boolean(vision), maxContext, stream: true, cancel: 'disconnect' },
+          }));
+        } catch {
+          return fail(400);
+        }
+      }
+
+      if (!isAuthorized(req.headers.authorization)) return fail(401);
+      if (req.url === '/browtic/v1/health' && req.method === 'GET') {
+        res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+        return res.end(JSON.stringify({ ok: true, busy, model }));
+      }
       if (req.url === '/browtic/v1/capabilities' && req.method === 'GET') {
-        res.writeHead(200, { 'Content-Type': 'application/json' });
-        return res.end(JSON.stringify({ version: 1, model, stream: true, cancel: 'disconnect' }));
+        const models = await discoverUpstreamModels(upstreamPort, model);
+        res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+        return res.end(JSON.stringify({
+          version: 2,
+          model,
+          models,
+          vision: Boolean(vision),
+          maxContext,
+          stream: true,
+          cancel: 'disconnect',
+          busy,
+        }));
       }
       if (req.method !== 'POST' || req.url !== PATH) return fail(404);
       if (!/^application\/json\b/i.test(req.headers['content-type'] || '')) return fail(415);
@@ -101,6 +196,7 @@ if (require.main === module) {
     token, model: env.BROWTIC_MODEL,
     upstreamPort: Number(env.BROWTIC_LOCAL_PORT || 8080),
     tls: { cert: readFileSync(env.BROWTIC_CERT), key: readFileSync(env.BROWTIC_KEY) },
+    vision: env.BROWTIC_VISION === '1',
   });
   host.listen(9443, ip, () => {
     console.log('Browtic Shared AI', ip, 9443, PATH);

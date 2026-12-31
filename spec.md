@@ -4,6 +4,8 @@ Kontrak target untuk pembangunan ulang Android. Untuk status, urutan, dan perint
 
 ## S. Privasi, izin dan sesi
 
+**Alpha 4.** `agent_dom.js` menyaring elemen jebakan prompt-injection tersembunyi (`opacity:0`, `font-size:0`, `clip-path:inset(100%)`, offscreen) pada `observe`, `extract`, dan `scan_questions` (uji Playwright `S3`). `core/src/context.rs` menyaring karakter tak terlihat & direktif injeksi sebelum konten halaman masuk model. `core/src/task.rs` dan `AgentCheckpointStore.kt` menolak penyimpanan di mode samaran serta meredaksi pola rahasia (`password`, `sandi`, `sk-`, `otp`, `cvv`, dll.). `BrowserController.onReceivedSslError` membatalkan koneksi TLS gagal (`LoadProblem.TLS`). `FLAG_SECURE` aktif pada `MODEL_EDIT`, `AGENT` (pairing Shared AI), dan tab samaran.
+
 **Alpha 1.** Agen meminta login manual dan menolak pengisian kredensial. S1 dan S2 memeriksa nilai sandi, OTP dan pengiriman formulir biasa. Ini belum mencakup semua pola informasi pribadi atau tombol kustom.
 
 **Ada** · `src/main/assets/agent_dom.js` → `observeDom`, `detectBlocker`, `extractArticle`. `agent/AgentOrchestrator.kt` → `consumeReply`, `evalDom`. `agent/AgentActionParser.kt` → `buildCompactDomContext`. `data/ModelStore.kt` → `chatCompletion`.
@@ -17,6 +19,8 @@ Kontrak target untuk pembangunan ulang Android. Untuk status, urutan, dan perint
 - Uji dengan penanda sintetis melalui DOM, prompt akhir, lampiran, log, penyedia simulasi, dan pemulihan sesi. Pastikan tidak ada penanda sensitif keluar dan tab berbeda tidak dapat mengambil alih tugas. S1 saat ini hanya menguji observasi mentah.
 
 ## U. Tombol AI, fokus dan kontrol
+
+**Alpha 4.** Flutter menjadi UI utama untuk beranda, histori, markah, unduhan, hapus data, pemilih tab (`TabsScreen`), chat AI & checkpoint (`ChatScreen`), setelan umum (`SettingsPageView`), manajemen model/offline/Shared AI (`SettingsAiView`), dan panel tugas (`TaskScreen`). `BrowserEngineHost` memakai satu `FlutterEngine` ter-cache per proses dengan `PaneOwnerStack` sehingga penutupan overlay mengembalikan permukaan ke panel sebelumnya dan recomposition latar belakang tidak merebut fokus/layar (uji JVM `PaneOwnerStackTest`). `AgentActivity` berbagi `FlutterEngineGroup`. `BrowserController` men-throttle `onProgressChanged` dan berhenti memanggil `emitState()` saat thumbnail latar selesai. `agent_dom.js` memakai `deepActiveElement()` untuk melindungi input di Shadow DOM (`U6`). WebView, `BrowserTopBar`, dan `AgentHudOverlay` tetap native demi stabilitas IME.
 
 **Alpha 3.** `browserMain` menampilkan beranda, riwayat, markah, unduhan dan hapus data. `BrowserPane` mengirim snapshot ke Flutter melalui `id.browtic.mobile/browser` dan memeriksa aksi terhadap item yang masih ada. Halaman web tidak mendapat akses ke kanal. Saat menu pintasan tampil, Kembali menutup menu terlebih dahulu. Hapus entri unduhan hanya menghapus catatan. Pilihan hapus data yang berubah membatalkan konfirmasi lama.
 
@@ -48,6 +52,8 @@ Panel memuat pilihan tunggal **Halaman ini / Semua halaman**, **Semua soal koson
 
 ## R. Mesin tugas dan penyimpanan progres
 
+**Alpha 4.** `core/src/task.rs` menyediakan state machine eksplisit (`READY`, `RUNNING`, `PAUSED`, `NEEDS_USER`, `RECOVERING`, `COMPLETED`, `PARTIAL`, `FAILED`, `CANCELLED`), kunci penulis tunggal per tab, dan pemeriksaan `(doc_revision, cancel_generation)` untuk menolak balasan model kedaluwarsa lewat `CoreBridge.kt` (`NativePolicy.dispatch` ByteArray JNI + desktop C-ABI `browtic_dispatch_json`). `startSummarize` kini ikut menjaga kunci penulis tunggal. `AgentCheckpointStore.kt` menyimpan progres atomik per profil (mati di samaran) dan memulihkan tugas dalam status `PAUSED` dengan `requires_reobserve=true`.
+
 **Alpha 1.** `agent/QuizRun.kt` mengelola target satu sesi dalam memori. `AgentOrchestrator.startSolveQuiz` membatasi satu pekerjaan aktif per tab dan durasi 10 menit. Belum ada pemulihan setelah aplikasi dimatikan.
 
 **Ada** · `agent/AgentModels.kt`, `agent/AgentOrchestrator.kt` → `submitPrompt`, `stopTab`, `startAutopilot`, `agent/AgentActionParser.kt` → `classifyPrompt`, `shouldExecuteImmediately`. Saat ini klasifikasi dapat memilih Chat sebelum pemeriksaan Turbo.
@@ -69,6 +75,8 @@ Panel memuat pilihan tunggal **Halaman ini / Semua halaman**, **Semua soal koson
 **R3 · konsistensi.** Maksimal satu penulis per tab. Gunakan structured concurrency, antrean serial untuk mutasi dan batas waktu pada tiap callback WebView/model. Stop menaikkan `generation` dan membatalkan anak tugas. Periksa token pembatalan lagi sebelum mutasi, abaikan respons lama. Setelah proses mati atau hasil aksi tidak pasti, cocokkan halaman dan baca ulang sebelum melanjutkan atas pilihan pengguna. Jika ambigu, minta tinjauan. Simpan minimal ID, status dan bukti tersanitasi per profil dalam penyimpanan privat. Hapus ketika riwayat tugas dihapus. Jangan simpan gambar mentah sebagai checkpoint.
 
 ## Q. Pengisian latihan satu ketukan
+
+**Alpha 4.** Validasi jawaban kini satu sumber kebenaran di Rust (`core/src/validate.rs`, termasuk penyelamatan objek JSON terpotong). `QuizOptions`, `QuizControls.kt`, dan `TaskScreen` mendukung pilihan **Isi otomatis / Hanya saran** per tugas. `QuizRun.completionReport()` menghasilkan status jujur (`COMPLETED` / `PARTIAL` / `FAILED`) dan membedakan verifikasi isi DOM dari kebenaran jawaban. `agent_dom.js` mendukung tabel HTML (`T1`), ARIA `combobox`/`listbox` (`Q6`), same-origin `iframe` (`Q7`), serta diuji pada fixture 10 soal pra-isi (`Q8`) dan 100 soal multi-halaman di JVM (`QuizRunTest`).
 
 **Alpha 3.** `QuizPlanner` membuka satu sesi Rust per `QuizRun` dan menutupnya saat selesai, gagal atau dibatalkan. Hanya ID numerik dan penanda yang melewati JNI. ID soal berlaku per halaman. Soal terisi dilewati. Setiap target memakai satu slot dari batas lintas halaman, termasuk jika pengisian gagal. Model lokal, kode dan gambar diproses satu per satu. Batch teks cloud maksimal lima. Coba ulang sekali untuk teks tanpa jawaban valid, kecuali model menolak. Dalam mode isi, hanya ID yang berhasil ditulis dan terbaca kembali yang dihitung satu kali. Verifikasi ini memastikan isi kolom, bukan kebenaran jawaban.
 
@@ -133,6 +141,8 @@ Untuk isian teks, `optionIds` kosong dan `text` wajib. Untuk `needs_review`, kos
 
 ## N. Navigasi cepat
 
+**Alpha 4.** `core/src/route_cache.rs` menambahkan resolusi deterministik (mis. rilis GitHub `browser-use/browser-use` `1.0.12`), verifikasi tujuan (`verify_destination`), cache rute aman ber-TTL per `(profile, origin, goal)`, dan karantina host ber-TTL yang memisahkan `dns`/`http_5xx`/`timeout`/`redirect_loop` dari `http_403`/`tls`/`offline`/`empty`. `awaitDomInteractive` memakai sinyal `onPageFinished` berbasis `CompletableDeferred` dengan batas waktu.
+
 **N5 · Alpha 3.** Jika href tujuan berubah sejak observasi, batalkan klik dan amati halaman lagi. Saat tugas aktif, abaikan pembaruan URL dari callback awal, riwayat dan akhir untuk host terlarang. Redirect lama yang diblokir tidak boleh menandai halaman koreksi yang diizinkan sebagai gagal. Uji Playwright mencakup perubahan href. Redirect WebView memerlukan uji perangkat.
 
 **N4 · Alpha 2.** `BrowserController` mengumpulkan kegagalan frame utama. `NavigationRun` memberi ID lokal pada host dan aksi untuk `core/src/lib.rs`. Tidak ada URL, cookie, kredensial atau isi tugas di JNI. Rust menyimpan status selama satu tugas dan membersihkannya saat berakhir. Dua aksi identik diizinkan. Upaya ketiga menjeda tugas walau diselingi aksi lain. Dua usulan kembali ke alamat terlarang juga memicu jeda.
@@ -160,6 +170,8 @@ Untuk isian teks, `optionIds` kosong dan `text` wajib. Untuk `needs_review`, kos
 
 ## L. Model lokal dan cloud opsional
 
+**Alpha 4.** `ModelCapabilities.kt` mengelola kapabilitas model, klasifikasi error HTTP (`400`/`401`/`403` fail-fast tanpa retry identik vs `413`/`429`/`5xx`), dan pemilihan model visual sesuai kebutuhan media. `ModelStore.kt` mendukung `testConnection`, `discoverModels`, dan `certPinSha256` opsional. `LocalLlmEngine.kt` menerapkan anggaran konteks Rust (`CoreBridge.budgetContext`) serta pemeriksaan RAM dan status termal Android sebelum memuat GPU.
+
 **Alpha 1.** Untuk soal, pilih satu model sesuai konfigurasi. Bila model utama lokal, cadangan cloud disaring. Batas 3.000 karakter untuk masukan soal lokal adalah pengaman sementara. Tidak ada pemotongan akhir soal saat gagal. Perhitungan token per model dan uji LiteRT nyata masih diperlukan.
 
 **Ada** · `data/LocalLlmEngine.kt` → `generate`, `ensureEngineLoaded`, `data/ModelStore.kt` → `candidatesForRole`, `chatCompletion`, `callSingleModel`, `agent/AgentWorkflows.kt`. v0.8 memilih strategi berdasarkan model pertama dan dapat menggunakan model lain saat daftar kosong. Hilangkan pemilihan provider di luar kebijakan pengguna.
@@ -181,6 +193,8 @@ Pisahkan trafik situs, pencarian dan inferensi. Jangan beralih dari lokal ke clo
 
 ## H. Shared AI dan Windows
 
+**Alpha 4.** `shared/devices.cjs` dan `shared/cli.cjs` (`npm.cmd run shared:setup`) menyediakan pairing sekali pakai 5 menit (`browtic-pair://`), pembuatan/penyimpanan sertifikat TLS lokal di luar repo, daftar perangkat, dan pencabutan akses seketika (`401`). `shared/host.cjs` mendukung `/browtic/v1/pair`, `/browtic/v1/health`, dan `/browtic/v1/capabilities` v2. `SharedAiClient.kt` menerapkan TLS SHA-256 certificate pinning ketat tanpa mematikan verifikasi TLS. Uji integrasi loopback `tests/shared.test.cjs` lulus (2/2); uji dua perangkat fisik Wi-Fi ProBook ↔ Pixel 7 masih menunggu perangkat.
+
 **Target** · Pixel 7 menyimpan browser, sesi login, izin dan verifikasi. HP ProBook 445 G8 menyediakan inferensi melalui Wi-Fi lokal. Laptop bersifat opsional. Alpha 2 menyertakan prototipe HTTPS `shared/host.cjs`. Baca [cara pakai](shared/README.md). Endpoint `/browtic/v1/chat/completions` ditandai Laptop. Jika terpilih pertama, penyedia cadangan disaring. Server menggunakan Node dan Zod agar TLS dan streaming dapat diuji dengan dependensi yang sudah tersedia. Model lokal perlu disediakan terpisah. Belum ada pairing QR, daftar perangkat, aplikasi Windows penuh atau hasil pengukuran antarperangkat.
 
 1. Prototipe layanan Windows kecil terlebih dahulu. Evaluasi [llama.cpp](https://github.com/ggml-org/llama.cpp) di loopback. Pasangkan aplikasi melalui QR sekali pakai dengan verifikasi identitas kedua sisi, koneksi terenkripsi dan daftar perangkat yang dapat dicabut. Gunakan implementasi TLS terpelihara. Jangan menonaktifkan pemeriksaan sertifikat atau `usesCleartextTraffic=false`. [Panduan Android](https://developer.android.com/privacy-and-security/risks/cleartext-communications).
@@ -189,6 +203,8 @@ Pisahkan trafik situs, pencarian dan inferensi. Jangan beralih dari lokal ke clo
 4. Setelah Android stabil, nilai desktop lengkap untuk tugas publik terpisah. Mengirim URL hasil tidak memulihkan sesi privat. Jangan memindahkan cookie atau menjanjikan kelanjutan saat HP mati untuk tugas yang masih dijalankan HP. Jangan mengunci pilihan Rust/Kotlin Multiplatform sebelum prototipe perbandingan.
 
 ## V. Validasi dan rilis
+
+**Alpha 4.** Build reproducible lewat `tools/build.ps1` (auto-detect `FLUTTER_ROOT`/`ANDROID_NDK_HOME` di `gradle/agent.gradle`), `.github/workflows/ci.yml`, dan benchmark DOM sintetis `tools/benchmark.cjs`. Lihat bukti tes, ukuran APK, SHA-256, serta daftar keterbatasan perangkat fisik di awal [plan.md](plan.md) dan [docs/performance.md](docs/performance.md).
 
 **Alpha 3.** Lihat bukti build dan batas pengujian di awal [plan.md](plan.md).
 

@@ -1,6 +1,12 @@
-//! Network-independent navigation policy. Only per-run integer IDs cross JNI.
-//! The caller owns URL parsing and all actual page operations.
+//! Cross-platform Browtic agent core.
+//! Zero external crates so host and Android ARM64 builds remain reproducible offline.
+mod context;
+mod jni;
+mod json;
 mod quiz;
+mod route_cache;
+mod task;
+mod validate;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{LazyLock, Mutex};
@@ -10,6 +16,42 @@ const BLOCK: i32 = 0;
 const PAUSE: i32 = 2;
 const ALTERNATE: i32 = 3;
 const ROOT: i32 = 4;
+
+/// Unified command dispatcher shared by Android JNI (`NativePolicy.dispatch`)
+/// and desktop C-ABI (`browtic_dispatch_json`).
+pub fn dispatch_command(cmd: &str, payload: &str) -> String {
+    let req = if payload.trim().is_empty() {
+        json::Json::Obj(Vec::new())
+    } else {
+        match json::parse(payload) {
+            Ok(v) => v,
+            Err(_) => {
+                return r#"{"ok":false,"error":"invalid_json_payload"}"#.to_string();
+            }
+        }
+    };
+    if let Some(res) = task::dispatch(cmd, &req) {
+        return res;
+    }
+    if let Some(res) = context::dispatch(cmd, &req) {
+        return res;
+    }
+    if let Some(res) = route_cache::dispatch(cmd, &req) {
+        return res;
+    }
+    if let Some(res) = validate::dispatch(cmd, &req) {
+        return res;
+    }
+    if cmd == "core_info" {
+        return json::Json::obj(vec![
+            ("ok", json::Json::Bool(true)),
+            ("version", json::Json::str(env!("CARGO_PKG_VERSION"))),
+            ("abi", json::Json::Int(2)),
+        ])
+        .stringify();
+    }
+    r#"{"ok":false,"error":"unknown_command"}"#.to_string()
+}
 
 #[derive(Default)]
 struct Run {
@@ -112,5 +154,12 @@ mod tests {
         r.event(4, 4, 2);
         for old in [1, 2] { assert_eq!(r.event(3, old, 0), BLOCK); }
         assert_eq!(r.event(3, 4, 0), ALLOW);
+    }
+    #[test]
+    fn dispatcher_routes_core_info_and_rejects_bad_commands() {
+        let info = dispatch_command("core_info", "{}");
+        assert!(info.contains("\"abi\":2"));
+        assert!(dispatch_command("nope", "{}").contains("unknown_command"));
+        assert!(dispatch_command("core_info", "{broken").contains("invalid_json_payload"));
     }
 }

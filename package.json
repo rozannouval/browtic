@@ -6,6 +6,8 @@
     "test:baseline": "playwright test -c tests/playwright.config.cjs --project=baseline",
     "test:target": "playwright test -c tests/playwright.config.cjs --project=target",
     "shared": "node shared/host.cjs",
+    "shared:setup": "node shared/cli.cjs",
+    "bench": "node tools/benchmark.cjs",
     "brief": "node tools/brief.cjs"
   },
   "devDependencies": {

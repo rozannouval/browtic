@@ -11,7 +11,7 @@ android {
         applicationId 'id.browtic.mobile'
         minSdk 28
         targetSdk 36
-        versionCode 12
+        versionCode 13
         versionName '0.9.0'
         manifestPlaceholders = [appLabel: 'Browtic']
         ndk {
@@ -26,7 +26,7 @@ android {
     buildTypes {
         debug {
             applicationIdSuffix '.preview'
-            versionNameSuffix '-alpha.3'
+            versionNameSuffix '-alpha.4'
             manifestPlaceholders = [appLabel: 'Browtic Preview']
         }
         release {

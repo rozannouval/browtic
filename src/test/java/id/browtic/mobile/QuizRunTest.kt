@@ -102,4 +102,48 @@ class QuizRunTest {
         assertNull(AgentActionParser.directAddress("cari dokumen di example.org"))
         assertNull(AgentActionParser.directAddress("javascript:alert(1)"))
     }
+
+    @Test fun hundredQuestionMultiPageRunTracksCompletionAndPartialHonestly() {
+        val pages = (0 until 10).map { p -> (p * 10 + 1..p * 10 + 10).toList() }
+        var page = 0
+        val writes = mutableListOf<Int>()
+        val run = QuizRun(QuizOptions(allPages = true, limit = 100, write = true), 12, true, false, { action, payload ->
+            val ids = payload.optJSONArray("answers")?.objects()?.map { it.getInt("id") }.orEmpty()
+            when (action) {
+                "scan_questions" -> JSONObject()
+                    .put("qs", JSONArray(pages[page].map { question(it, it in writes) }))
+                    .put("hasNextButton", page < pages.lastIndex)
+                "click_next" -> { page++; JSONObject().put("ok", true) }
+                "fill_questions" -> { writes.addAll(ids); JSONObject().put("verified", JSONArray(ids)) }
+                // Reject question #50 on verify to force honest PARTIAL completion status.
+                "verify_questions" -> JSONObject().put("verified", JSONArray(ids - 50))
+                else -> error(action)
+            }
+        }, { batch ->
+            JSONArray(batch.map { answer(it.getInt("id")) })
+        }, { _, _ -> })
+        runBlocking { run.execute() }
+        val rep = run.completionReport()
+        assertEquals(TaskStatus.PARTIAL, rep.status)
+        assertEquals(100, rep.totalDetected)
+        assertEquals(100, rep.totalTarget)
+        assertEquals(99, rep.verifiedFilled)
+        assertEquals(1, rep.unanswered)
+    }
+
+    @Test fun suggestOnlyModeNeverWritesDom() {
+        var fillCalled = false
+        val run = QuizRun(QuizOptions(allPages = false, limit = 2, write = false), 5, true, false, { action, _ ->
+            when (action) {
+                "scan_questions" -> JSONObject()
+                    .put("qs", JSONArray(listOf(question(1), question(2))))
+                    .put("hasNextButton", false)
+                "fill_questions" -> { fillCalled = true; JSONObject().put("verified", JSONArray()) }
+                else -> error(action)
+            }
+        }, { batch -> JSONArray(batch.map { answer(it.getInt("id")) }) }, { _, _ -> })
+        runBlocking { run.execute() }
+        assertFalse(fillCalled)
+        assertTrue(run.summary().contains("2/2 saran"))
+    }
 }

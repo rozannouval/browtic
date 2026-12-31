@@ -180,12 +180,21 @@ fun AgentHudOverlay(
                                     )
                                 }
                                 Column(modifier = Modifier.weight(1f)) {
+                                    val countSuffix = when {
+                                        session.targetCount > 0 -> " · ${session.verifiedCount}/${session.targetCount}"
+                                        session.maxSteps > 0 && session.stepCount > 0 -> " · ${session.stepCount}/${session.maxSteps}"
+                                        else -> ""
+                                    }
+                                    val stateLabel = if (session.taskStatus != id.browtic.mobile.agent.TaskStatus.RUNNING) {
+                                        " · ${session.taskStatus.label}"
+                                    } else ""
                                     Text(
-                                        text = if (session.maxSteps > 0 && session.stepCount > 0) {
-                                            "${session.kind.label} · ${session.stepCount}/${session.maxSteps}"
-                                        } else session.kind.label,
+                                        text = "${session.kind.label}$stateLabel$countSuffix",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.primary,
+                                        color = if (session.taskStatus == id.browtic.mobile.agent.TaskStatus.NEEDS_USER ||
+                                            session.taskStatus == id.browtic.mobile.agent.TaskStatus.PARTIAL) {
+                                            MaterialTheme.colorScheme.tertiary
+                                        } else MaterialTheme.colorScheme.primary,
                                         fontWeight = FontWeight.Medium
                                     )
                                     Text(

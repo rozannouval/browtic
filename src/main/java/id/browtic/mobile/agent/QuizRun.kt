@@ -5,34 +5,19 @@ import kotlinx.coroutines.delay
 import org.json.JSONArray
 import org.json.JSONObject
 
-data class QuizOptions(val allPages: Boolean = false, val limit: Int? = null) {
+data class QuizOptions(
+    val allPages: Boolean = false,
+    val limit: Int? = null,
+    val write: Boolean = true
+) {
     init { require(limit == null || limit > 0) }
 }
 
 internal fun JSONArray.objects() = (0 until length()).mapNotNull { optJSONObject(it) }
 
-internal fun validatedAnswers(batch: List<JSONObject>, answers: JSONArray): List<JSONObject> {
-    val byId = answers.objects().groupBy { it.opt("id") as? Int }
-    return batch.mapNotNull { q ->
-        val id = q.getInt("id")
-        val a = byId[id]?.singleOrNull() ?: return@mapNotNull null
-        if (a.has("skip") && a.opt("skip") != false) return@mapNotNull null
-        val result = JSONObject().put("id", id)
-        if (q.getString("type") == "text") {
-            val text = (a.opt("text") as? String)?.trim().orEmpty()
-            if (text.isEmpty() || (a.optJSONArray("choices")?.length() ?: 0) > 0) null
-            else result.put("text", text)
-        } else {
-            val picks = a.optJSONArray("choices") ?: return@mapNotNull null
-            val count = q.getJSONArray("options").length()
-            val multi = q.getString("type") in setOf("multi", "custom_multi")
-            val indices = (0 until picks.length()).map { picks.opt(it) as? Int }
-            if (indices.isEmpty() || (!multi && indices.size != 1) ||
-                indices.distinct().size != indices.size || indices.any { it == null || it !in 1..count }
-            ) null else result.put("choices", picks)
-        }
-    }
-}
+/** Single source of truth: delegates validation to Rust `validate_quiz_answers`. */
+internal fun validatedAnswers(batch: List<JSONObject>, answers: JSONArray): List<JSONObject> =
+    CoreBridge.validateQuizAnswers(batch, answers = answers).valid
 
 // Page identity deliberately ignores filled values and URL fragments. SPA pages can reuse URLs and IDs.
 internal fun pageKey(qs: List<JSONObject>) = qs.map { q ->
@@ -50,15 +35,49 @@ internal class QuizRun(
     private val solve: suspend (List<JSONObject>) -> JSONArray,
     private val progress: (String, Int) -> Unit
 ) {
+    private var totalDetected = 0
+    private var skippedManual = 0
     private var targeted = 0
     private var verified = 0
+    private var failed = 0
+    private var needsReview = 0
+    private val failureReasons = mutableListOf<String>()
     private val notes = mutableListOf<String>()
     private val seen = mutableSetOf<List<List<String>>>()
-    private val action get() = if (write) "terisi" else "saran"
+    private val skipped = mutableSetOf<Int>()
+    private var lastReason: String = ""
+
+    private val effectiveWrite get() = write && options.write
+    private val action get() = if (effectiveWrite) "terisi" else "saran"
+
+    val verifiedCount: Int get() = verified
+    val targetCount: Int get() = targeted
+
     fun summary() = "$verified/$targeted $action · ${targeted - verified} perlu tinjauan"
     fun report() = notes.joinToString("\n")
 
-    private val skipped = mutableSetOf<Int>()
+    fun completionReport(): TaskCompletionReport {
+        val unanswered = (targeted - verified).coerceAtLeast(0)
+        val status = when {
+            targeted == 0 && totalDetected == 0 -> TaskStatus.FAILED
+            targeted == 0 -> TaskStatus.COMPLETED
+            verified >= targeted -> TaskStatus.COMPLETED
+            verified > 0 -> TaskStatus.PARTIAL
+            else -> TaskStatus.FAILED
+        }
+        return TaskCompletionReport(
+            status = status,
+            totalDetected = totalDetected,
+            totalTarget = targeted,
+            verifiedFilled = verified,
+            skippedManual = skippedManual,
+            unanswered = unanswered,
+            failed = failed,
+            needsReview = needsReview.coerceAtLeast(unanswered),
+            failureReasons = failureReasons.distinct().take(10),
+            note = lastReason
+        )
+    }
 
     private suspend fun request(batch: List<JSONObject>): List<JSONObject> {
         val raw = try {
@@ -68,17 +87,27 @@ internal class QuizRun(
         } catch (e: QuizReview) {
             val id = batch.first().getInt("id")
             skipped.add(id)
+            needsReview++
+            failureReasons.add(e.reason)
             notes.add("#$id · ${e.reason}")
             return emptyList()
         } catch (_: Exception) {
-            if (batch.size == 1) notes.add("#${batch.first().getInt("id")} · model tidak merespons")
+            if (batch.size == 1) {
+                failed++
+                failureReasons.add("model tidak merespons")
+                notes.add("#${batch.first().getInt("id")} · model tidak merespons")
+            }
             return emptyList()
         }
-        for (answer in raw.objects()) {
-            val id = answer.optInt("id")
-            if (answer.optBoolean("skip") && batch.any { it.getInt("id") == id }) skipped.add(id)
+        val check = CoreBridge.validateQuizAnswers(batch, answers = raw)
+        skipped.addAll(check.skippedIds)
+        for ((id, reason) in check.rejectedReasons) {
+            if (batch.size == 1) {
+                notes.add("#$id · ditolak ($reason)")
+                failureReasons.add(reason)
+            }
         }
-        return validatedAnswers(batch, raw)
+        return check.valid
     }
 
     private suspend fun scan() = dom("scan_questions", JSONObject())
@@ -96,7 +125,9 @@ internal class QuizRun(
 
     suspend fun execute(): String = QuizPlanner(options.limit, local).use { planner ->
         try {
-            execute(planner)
+            val reason = execute(planner)
+            lastReason = reason
+            reason
         } finally {
             targeted = planner.targeted
             verified = planner.verified
@@ -109,6 +140,8 @@ internal class QuizRun(
             val doc = awaitPage() ?: return "Soal tidak terbaca atau halaman berulang."
             if (doc.has("blocker")) return "Selesaikan langkah manual di situs sebelum melanjutkan."
             val qs = questions(doc)
+            totalDetected += qs.size
+            skippedManual += qs.count { it.optBoolean("answered") }
             val key = pageKey(qs)
             seen.add(key)
             skipped.clear()
@@ -128,7 +161,7 @@ internal class QuizRun(
                     }
                 }
                 if (answers.isEmpty()) continue
-                if (!write) {
+                if (!effectiveWrite) {
                     for (a in answers) {
                         notes.add("#${a.getInt("id")} · ${a.opt("text") ?: a.opt("choices")}")
                         val id = a.getInt("id")
@@ -155,7 +188,10 @@ internal class QuizRun(
                 }
                 verified = planner.verified
             }
-            if (pending.isNotEmpty()) notes.add("Periksa halaman $page · soal ${pending.joinToString()}")
+            if (pending.isNotEmpty()) {
+                needsReview += pending.size
+                notes.add("Periksa halaman $page · soal ${pending.joinToString()}")
+            }
             if (planner.full) return "Batas $targeted soal tercapai."
             if (!options.allPages) return "Hanya halaman ini."
             val latest = scan()
