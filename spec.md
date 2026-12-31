@@ -20,6 +20,8 @@ Kontrak target untuk pembangunan ulang Android. Untuk status, urutan, dan perint
 
 ## U. Tombol AI, fokus dan kontrol
 
+**Alpha 5 (hotfix).** Memperbaiki *force close* saat cold start pada `alpha.4`: `BrowserEngineHost.prepareEngineGroup` kini memanggil `FlutterLoader.startInitialization` + `ensureInitializationComplete` + `FlutterEngineGroup` **sebelum** `findAppBundlePath()` (tes regresi `flutterLoaderInitializesBeforeFindingBundlePath` di `PaneOwnerStackTest.kt`). Terverifikasi hidup tanpa crash di emulator `Pixel_7` Android 37.2 (`PID 4593`, 0 `AndroidRuntime`/`flutter:E`/`libc:F`, `HomeScreen` ter-render, `AgentActivity` terbuka).
+
 **Alpha 4.** Flutter menjadi UI utama untuk beranda, histori, markah, unduhan, hapus data, pemilih tab (`TabsScreen`), chat AI & checkpoint (`ChatScreen`), setelan umum (`SettingsPageView`), manajemen model/offline/Shared AI (`SettingsAiView`), dan panel tugas (`TaskScreen`). `BrowserEngineHost` memakai satu `FlutterEngine` ter-cache per proses dengan `PaneOwnerStack` sehingga penutupan overlay mengembalikan permukaan ke panel sebelumnya dan recomposition latar belakang tidak merebut fokus/layar (uji JVM `PaneOwnerStackTest`). `AgentActivity` berbagi `FlutterEngineGroup`. `BrowserController` men-throttle `onProgressChanged` dan berhenti memanggil `emitState()` saat thumbnail latar selesai. `agent_dom.js` memakai `deepActiveElement()` untuk melindungi input di Shadow DOM (`U6`). WebView, `BrowserTopBar`, dan `AgentHudOverlay` tetap native demi stabilitas IME.
 
 **Alpha 3.** `browserMain` menampilkan beranda, riwayat, markah, unduhan dan hapus data. `BrowserPane` mengirim snapshot ke Flutter melalui `id.browtic.mobile/browser` dan memeriksa aksi terhadap item yang masih ada. Halaman web tidak mendapat akses ke kanal. Saat menu pintasan tampil, Kembali menutup menu terlebih dahulu. Hapus entri unduhan hanya menghapus catatan. Pilihan hapus data yang berubah membatalkan konfirmasi lama.
@@ -203,6 +205,8 @@ Pisahkan trafik situs, pencarian dan inferensi. Jangan beralih dari lokal ke clo
 4. Setelah Android stabil, nilai desktop lengkap untuk tugas publik terpisah. Mengirim URL hasil tidak memulihkan sesi privat. Jangan memindahkan cookie atau menjanjikan kelanjutan saat HP mati untuk tugas yang masih dijalankan HP. Jangan mengunci pilihan Rust/Kotlin Multiplatform sebelum prototipe perbandingan.
 
 ## V. Validasi dan rilis
+
+**Alpha 5 (hotfix).** Lihat bukti tes, hasil uji emulator `Pixel_7` Android 37.2, dan SHA-256 `Browtic-0.9.0-alpha.5.apk` di awal [plan.md](plan.md).
 
 **Alpha 4.** Build reproducible lewat `tools/build.ps1` (auto-detect `FLUTTER_ROOT`/`ANDROID_NDK_HOME` di `gradle/agent.gradle`), `.github/workflows/ci.yml`, dan benchmark DOM sintetis `tools/benchmark.cjs`. Lihat bukti tes, ukuran APK, SHA-256, serta daftar keterbatasan perangkat fisik di awal [plan.md](plan.md) dan [docs/performance.md](docs/performance.md).
 

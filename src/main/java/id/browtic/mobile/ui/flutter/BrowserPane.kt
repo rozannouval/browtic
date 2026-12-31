@@ -59,6 +59,22 @@ internal class PaneOwnerStack<T : Any> {
     }
 }
 
+/** Ensures FlutterLoader is initialized before reading flutterApplicationInfo.flutterAssetsDir. */
+internal fun initFlutterAndFindBundle(
+    isInitialized: () -> Boolean,
+    startInit: () -> Unit,
+    finishInit: () -> Unit,
+    ensureGroup: () -> Unit,
+    findBundle: () -> String
+): String {
+    if (!isInitialized()) {
+        startInit()
+        finishInit()
+    }
+    ensureGroup()
+    return findBundle()
+}
+
 /**
  * Process-wide engine group and single cached browser UI engine.
  * Android runs incognito tabs in a separate process, preserving strict isolation.
@@ -72,14 +88,25 @@ internal object BrowserEngineHost {
     var dartReady: Boolean = false
         private set
 
-    private fun ensureGroup(context: Context): FlutterEngineGroup {
-        return group ?: FlutterEngineGroup(context.applicationContext).also { group = it }
+    private fun prepareEngineGroup(context: Context): Pair<FlutterEngineGroup, String> {
+        val appCtx = context.applicationContext
+        val loader = FlutterInjector.instance().flutterLoader()
+        val appBundle = initFlutterAndFindBundle(
+            isInitialized = { loader.initialized() },
+            startInit = { loader.startInitialization(appCtx) },
+            finishInit = { loader.ensureInitializationComplete(appCtx, null) },
+            ensureGroup = {
+                if (group == null) group = FlutterEngineGroup(appCtx)
+            },
+            findBundle = { loader.findAppBundlePath() }
+        )
+        return group!! to appBundle
     }
 
     fun ensureBrowserEngine(context: Context): FlutterEngine {
         browserEngine?.let { return it }
-        val appBundle = FlutterInjector.instance().flutterLoader().findAppBundlePath()
-        val eng = ensureGroup(context).createAndRunEngine(
+        val (grp, appBundle) = prepareEngineGroup(context)
+        val eng = grp.createAndRunEngine(
             context.applicationContext,
             DartExecutor.DartEntrypoint(appBundle, "browserMain")
         )
@@ -113,7 +140,7 @@ internal object BrowserEngineHost {
         if (!owner.flutterView.isAttachedToFlutterEngine) {
             owner.flutterView.attachToFlutterEngine(engine)
         }
-        engine.lifecycleChannel.appIsResumed()
+        runCatching { engine.lifecycleChannel.appIsResumed() }
         pushStateIfReady(owner)
         pushIconsIfReady(owner)
         pushThumbsIfReady(owner)
@@ -136,7 +163,7 @@ internal object BrowserEngineHost {
         if (nextTop != null) {
             activateTop(nextTop, engine)
         } else {
-            engine.lifecycleChannel.appIsInactive()
+            runCatching { engine.lifecycleChannel.appIsInactive() }
         }
     }
 
@@ -165,18 +192,20 @@ internal object BrowserEngineHost {
     fun onLifecycleEvent(owner: PaneView, event: Lifecycle.Event) {
         if (activeOwner !== owner) return
         val eng = browserEngine ?: return
-        when (event) {
-            Lifecycle.Event.ON_RESUME -> eng.lifecycleChannel.appIsResumed()
-            Lifecycle.Event.ON_PAUSE -> eng.lifecycleChannel.appIsInactive()
-            Lifecycle.Event.ON_STOP -> eng.lifecycleChannel.appIsPaused()
-            else -> Unit
+        runCatching {
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> eng.lifecycleChannel.appIsResumed()
+                Lifecycle.Event.ON_PAUSE -> eng.lifecycleChannel.appIsInactive()
+                Lifecycle.Event.ON_STOP -> eng.lifecycleChannel.appIsPaused()
+                else -> Unit
+            }
         }
     }
 
     /** Creates a lightweight group-shared engine for modal AgentActivity (shares Dart VM snapshot). */
     fun createAgentEngine(context: Context): FlutterEngine {
-        val appBundle = FlutterInjector.instance().flutterLoader().findAppBundlePath()
-        return ensureGroup(context).createAndRunEngine(
+        val (grp, appBundle) = prepareEngineGroup(context)
+        return grp.createAndRunEngine(
             context,
             DartExecutor.DartEntrypoint(appBundle, "main")
         )

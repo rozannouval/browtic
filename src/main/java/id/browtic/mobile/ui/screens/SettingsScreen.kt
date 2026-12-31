@@ -134,7 +134,7 @@ fun SettingsScreen(
         mapOf(
             "page" to flutterPage,
             "title" to page.title,
-            "version" to "0.9.0-alpha.4",
+            "version" to "0.9.0-alpha.5",
             "profile" to profileName,
             "private" to isIncognito,
             "blockedAds" to blockedAdsCount,

@@ -1,4 +1,4 @@
-# Browtic 0.9.0-alpha.4 (Preview)
+# Browtic 0.9.0-alpha.5 (Preview)
 
 ![Browtic Icon](docs/assets/browtic-icon-v0.3.png)
 

@@ -108,7 +108,7 @@ class _RootSettings extends StatelessWidget {
         ListTile(
           leading: const Icon(Icons.info_outline_rounded),
           title: const Text('Tentang Browtic'),
-          subtitle: Text('${data['version'] ?? '0.9.0-alpha.4'}'),
+          subtitle: Text('${data['version'] ?? '0.9.0-alpha.5'}'),
           trailing: const Icon(Icons.chevron_right_rounded),
           onTap: () => send('nav', 'ABOUT'),
         ),
@@ -378,7 +378,7 @@ class _AboutSettings extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final version = data['version'] as String? ?? '0.9.0-alpha.4';
+    final version = data['version'] as String? ?? '0.9.0-alpha.5';
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
