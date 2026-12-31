@@ -65,7 +65,7 @@ fun QuizOptionsSheet(options: QuizOptions, provider: String, write: Boolean,
                 label = { Text("Maksimal soal kosong") }, placeholder = { Text("Semua") }, isError = !valid,
                 supportingText = { Text(if (valid) "Kosongkan untuk semua. Batas berlaku lintas halaman." else "Masukkan bilangan bulat positif.") })
             Text(provider, style = MaterialTheme.typography.titleSmall)
-            Text(if (provider.startsWith("Cloud")) "Teks, opsi dan gambar soal yang terbaca akan dikirim ke model ini."
+            Text(if ((provider.startsWith("Cloud") || provider.startsWith("Laptop"))) "Teks, opsi dan gambar soal yang terbaca akan dikirim ke model ini."
                 else "Soal bergambar memerlukan model yang dapat membaca gambar.")
             Text("Jawaban yang sudah ada dilewati. Periksa hasil dan kirim sendiri.",
                 style = MaterialTheme.typography.bodyMedium)

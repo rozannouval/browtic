@@ -85,6 +85,7 @@ sealed class AppOverlay {
 fun BrowticApp(
     browser: BrowserController,
     agent: AgentOrchestrator,
+    onAgentPanel: () -> Unit,
     externalOverlayRequest: AppOverlay?,
     onClearOverlayRequest: () -> Unit,
     voiceText: String?,
@@ -225,7 +226,7 @@ fun BrowticApp(
                     onCloseFind = { browser.closeFindInPage() },
                     onHomeClick = { browser.goHome() },
                     onAddressClick = { overlay = AppOverlay.Address(aiMode = false) },
-                    onAiClick = { overlay = AppOverlay.Address(aiMode = true) },
+                    onAiClick = onAgentPanel,
                     onNewTabClick = { browser.addTab("", select = true) },
                     onTabsClick = {
                         browser.captureAllActiveThumbnail()
@@ -255,7 +256,7 @@ fun BrowticApp(
                             onNewTab = { browser.addTab("", select = true) },
                             onNewPrivateTab = onOpenPrivate,
                             onGroupTab = { groupDialogOpen = true },
-                            onOpenAiPrompt = { overlay = AppOverlay.Address(aiMode = true) },
+                            onOpenAiPrompt = onAgentPanel,
                             onSolveQuiz = { quizSheet = true },
                             onSummarize = { agent.startSummarize(activeTab.id) },
                             onOpenChat = { overlay = AppOverlay.Results },
@@ -277,7 +278,7 @@ fun BrowticApp(
                 if (showQuiz && !browserState.isIncognito && !browserState.findInPageActive) {
                     QuizBar(quizOptions, provider, browserState.settings.autoFillQuiz, currentSession != null,
                         onStart = {
-                            if (!approved && provider.startsWith("Cloud")) quizSheet = true
+                            if (!approved && (provider.startsWith("Cloud") || provider.startsWith("Laptop"))) quizSheet = true
                             else agent.startSolveQuiz(activeTab.id, options = quizOptions)
                         },
                         onOptions = { quizSheet = true })

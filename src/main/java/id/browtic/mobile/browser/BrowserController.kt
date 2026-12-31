@@ -18,6 +18,8 @@ import android.webkit.WebSettings
 import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.webkit.WebResourceError
+import id.browtic.mobile.agent.LoadProblem
 import android.webkit.WebViewDatabase
 import id.browtic.mobile.data.BookmarkEntry
 import id.browtic.mobile.data.BrowserPrefs
@@ -683,6 +685,10 @@ class BrowserController(
         wv.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val target = request.url.toString()
+                if (request.isForMainFrame && !request.hasGesture() && tab.navigationAllowed?.invoke(target) == false) {
+                    tab.loadProblem = LoadProblem.MANUAL
+                    return true
+                }
                 if (target.startsWith("about:") || target.startsWith("data:") || target.startsWith("blob:")) return false
 
                 // Handle Android intent:// links gracefully via fallback URL
@@ -736,10 +742,30 @@ class BrowserController(
                 return null
             }
 
+            private fun mainRequest(view: WebView, req: WebResourceRequest): Boolean =
+                req.isForMainFrame && tab.alive && view === tab.webView &&
+                    req.url.toString().substringBefore('#').trimEnd('/') == tab.url.substringBefore('#').trimEnd('/')
+
+            override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+                if (!mainRequest(view, request)) return
+                tab.loadProblem = when (error.errorCode) {
+                    ERROR_HOST_LOOKUP, ERROR_CONNECT, ERROR_TIMEOUT, ERROR_IO, ERROR_REDIRECT_LOOP -> LoadProblem.UNREACHABLE
+                    else -> LoadProblem.MANUAL
+                }
+            }
+
+            override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
+                if (mainRequest(view, request)) {
+                    tab.loadProblem = LoadProblem.http(response.statusCode, request.url.path.orEmpty())
+                }
+            }
+
             override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
                 if (!tab.alive || view !== tab.webView || url == null) return
                 if (url.startsWith("about:") || url.startsWith("data:")) return
                 if (!isSafeWebUrl(url)) return
+                tab.navigationEpoch++
+                tab.loadProblem = null
                 tab.url = url
                 tab.isLoading = true
                 tab.progress = 12
@@ -766,6 +792,7 @@ class BrowserController(
             override fun onPageFinished(view: WebView, url: String?) {
                 if (!tab.alive || view !== tab.webView || url == null) return
                 if (url.startsWith("about:") || url.startsWith("data:")) return
+                if (tab.navigationAllowed != null && view.url != null && view.url != url && tab.url != url) return
                 tab.url = url
                 tab.isLoading = false
                 tab.progress = 100
@@ -952,6 +979,8 @@ class BrowserController(
 
     fun loadUrlInTab(tab: BrowserTab, url: String) {
         if (!isSafeWebUrl(url)) return
+        tab.loadProblem = null
+        tab.navigationEpoch++
         tab.url = url
         tab.title = runCatching { Uri.parse(url).host?.removePrefix("www.") }.getOrNull() ?: url
         tab.isLoading = true

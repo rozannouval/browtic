@@ -10,3 +10,10 @@ local.properties
 *.log
 .idea/
 Browtic-0.2.apk
+.kotlin/
+.dart_tool/
+.flutter-plugins-dependencies
+target/
+*.p12
+*.pem
+*.key

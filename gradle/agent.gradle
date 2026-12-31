@@ -1,0 +1,78 @@
+// Build the agent separately from the browser. JNI and Flutter assets never enter source control.
+def sdk = System.getenv('FLUTTER_ROOT') ?: 'C:/src/flutter'
+def windows = System.getProperty('os.name').startsWith('Windows')
+def exe = windows ? '.exe' : ''
+def rev = file("$sdk/bin/cache/engine.stamp").text.trim()
+def archs = ['arm64-v8a': ['aarch64-linux-android', 'android-arm64', 'arm64_v8a']]
+if (project.hasProperty('includeX86')) archs['x86_64'] = ['x86_64-linux-android','android-x64','x86_64']
+def androidSdk = System.getenv('ANDROID_HOME') ?: System.getenv('ANDROID_SDK_ROOT')
+def ndk = System.getenv('ANDROID_NDK_HOME') ?: "$androidSdk/ndk/28.2.13676358"
+def host = windows ? 'windows-x86_64' : (System.getProperty('os.name').contains('Mac') ? 'darwin-x86_64' : 'linux-x86_64')
+def nativeDir = file("$projectDir/build/agent/jni")
+def ui = file('agent_ui')
+def rust = file('core')
+def sources = fileTree(rust) { include 'Cargo.*', 'src/**' }
+
+android.sourceSets.main.jniLibs.srcDir nativeDir
+android.sourceSets.main.assets.srcDir file('build/agent/assets')
+dependencies {
+    implementation "io.flutter:flutter_embedding_release:1.0.0-$rev"
+    archs.each { abi, cfg -> implementation "io.flutter:${cfg[2]}_release:1.0.0-$rev" }
+}
+
+def uiTasks = []
+archs.each { abi, cfg ->
+    def (triple, target, engine) = cfg
+    def out = file("$ui/build/$target")
+    def compile = tasks.register("compileAgent_$engine", Exec) {
+        inputs.files(fileTree(ui) { include 'lib/**', 'pubspec.*' })
+        inputs.property('flutterEngine', rev)
+        outputs.dir(out)
+        workingDir ui
+        environment 'FLUTTER_ROOT', sdk
+        environment 'FLUTTER_SUPPRESS_ANALYTICS', 'true'
+        commandLine "$sdk/bin/cache/dart-sdk/bin/dart$exe", "$sdk/bin/cache/flutter_tools.snapshot",
+            '--no-version-check', 'assemble', "--output=build/$target", "-dTargetPlatform=$target",
+            '-dBuildMode=release', '-dTargetFile=lib/main.dart', '-dTreeShakeIcons=true',
+            'aot_android_asset_bundle', "android_aot_bundle_release_$target"
+    }
+    def nativeBuild = tasks.register("rustAgent_$engine", Exec) {
+        inputs.files(sources)
+        outputs.file(file("$rust/target/$triple/release/libbrowtic_core.so"))
+        workingDir rust
+        def prefix = "CARGO_TARGET_${triple.replace('-', '_').toUpperCase(Locale.ROOT)}"
+        environment "${prefix}_LINKER", "$ndk/toolchains/llvm/prebuilt/$host/bin/clang$exe"
+        environment "${prefix}_RUSTFLAGS", "-C link-arg=--target=${triple}28 -C link-arg=-Wl,-z,max-page-size=16384"
+        commandLine 'cargo', 'build', '--locked', '--offline', '--release', '--target', triple
+    }
+    uiTasks.add(compile)
+    uiTasks.add(nativeBuild)
+}
+def packageAgent = tasks.register('packageAgent', Sync) {
+    dependsOn uiTasks
+    into file('build/agent')
+    from(file("$ui/build/android-arm64/flutter_assets")) { into 'assets/flutter_assets' }
+    archs.each { abi, cfg ->
+        from(file("$ui/build/${cfg[1]}/$abi/app.so")) {
+            into "jni/$abi"
+            rename 'app.so', 'libapp.so'
+        }
+        from(file("$rust/target/${cfg[0]}/release/libbrowtic_core.so")) { into "jni/$abi" }
+    }
+}
+tasks.named('preBuild').configure { dependsOn packageAgent }
+def hostBuild = tasks.register('rustAgentHost', Exec) {
+    workingDir rust
+    inputs.files(sources)
+    outputs.file(file("$rust/target/debug/${System.mapLibraryName('browtic_core')}"))
+    commandLine 'cargo', 'build', '--locked', '--offline'
+}
+tasks.withType(Test).configureEach {
+    dependsOn hostBuild
+    systemProperty 'java.library.path', file('core/target/debug').absolutePath
+}
+
+// Keep the Java adapter at Flutter's declared ABI. Compose selects Window 1.5 for the core.
+configurations.configureEach {
+    resolutionStrategy.force 'androidx.window:window-java:1.2.0'
+}

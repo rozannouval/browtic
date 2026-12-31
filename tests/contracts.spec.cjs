@@ -188,3 +188,10 @@ test('Q5 | packaged demo reads back both answers in the original tab', async ({ 
   }
   expect(page.context().pages()).toHaveLength(1);
 });
+
+test('N2 | identify an unreachable page, not an article mentioning an error code', async ({ page }) => {
+  await page.setContent('<article>Informasi ERR_NAME_NOT_RESOLVED</article>');
+  expect((await call(page, 'observe')).networkError).toBe(false);
+  await page.setContent('<div id="main-frame-error">DNS_PROBE_FINISHED_NXDOMAIN</div>');
+  expect((await call(page, 'observe')).networkError).toBe(true);
+});

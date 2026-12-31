@@ -196,6 +196,10 @@ class ModelStore(
         }
         val primary = settings.primaryModelFor(role)
         if (primary.isBlank() && isEmpty()) all.firstOrNull { LocalModelCatalog.isLocalModelId(it.id) }?.let { add(it) }
+        if (firstOrNull()?.endpoint?.endsWith("/browtic/v1/chat/completions") == true) {
+            // Shared prompts must not fall through to unrelated providers if Wi-Fi drops.
+            while (size > 1) removeAt(lastIndex)
+        }
         if (LocalModelCatalog.isLocalModelId(primary) || firstOrNull()?.let { LocalModelCatalog.isLocalModelId(it.id) } == true) {
             removeAll { !LocalModelCatalog.isLocalModelId(it.id) }
         }

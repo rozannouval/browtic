@@ -52,6 +52,8 @@ class AgentOrchestrator(
     }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + errHandler)
     private val jobs = ConcurrentHashMap<Int, Job>()
+    private val corrections = mutableMapOf<Int, (String) -> Unit>()
+    private val confirmedRoutes = mutableMapOf<Pair<String, String>, String>()
     private val resumeSignals = ConcurrentHashMap<Int, CompletableDeferred<String?>>()
     private val domScript by lazy { browser.readAsset("agent_dom.js") }
 
@@ -84,7 +86,7 @@ class AgentOrchestrator(
         return detected
     }
 
-    fun submitPrompt(prompt: String, targetTabId: Int = browser.state.value.activeTabId) {
+    fun submitPrompt(prompt: String, targetTabId: Int = browser.state.value.activeTabId, backup: String? = null, navigationOnly: Boolean = false) {
         if (browser.isIncognito) {
             browser.showToast("Mode AI dinonaktifkan di tab samaran.")
             return
@@ -94,12 +96,17 @@ class AgentOrchestrator(
         learnUserLanguage(clean)
 
         val tab = browser.getTabById(targetTabId) ?: return
-        val direct = AgentActionParser.directAddress(clean)
-        if (direct != null && BrowserController.isSafeWebUrl(direct)) {
-            browser.loadUrlInTab(tab, direct)
+        if (corrections.containsKey(tab.id)) {
+            resumeWithUserReply(tab.id, clean)
             return
         }
-        val cls = AgentActionParser.routePrompt(clean, tab.url.isNotEmpty(), browser.state.value.settings.autopilotMode.id == "TURBO")
+        val direct = AgentActionParser.directAddress(clean)
+        if (direct != null && BrowserController.isSafeWebUrl(direct)) {
+            startAutopilot(tab.id, clean, backup)
+            return
+        }
+        val cls = if (navigationOnly) PromptClassification(AgentTaskKind.AUTOPILOT, true, "Navigasi di tab aktif")
+            else AgentActionParser.routePrompt(clean, tab.url.isNotEmpty(), browser.state.value.settings.autopilotMode.id == "TURBO")
         val isDemo = cls.kind != AgentTaskKind.AUTOPILOT && cls.kind != AgentTaskKind.MULTI_RESEARCH && tab.url.startsWith("https://demo.invalid/")
         val role = roleFor(cls.kind)
 
@@ -111,7 +118,7 @@ class AgentOrchestrator(
 
         val runner: () -> Unit = {
             when (cls.kind) {
-                AgentTaskKind.AUTOPILOT -> startAutopilot(tab.id, clean)
+                AgentTaskKind.AUTOPILOT -> startAutopilot(tab.id, clean, backup)
                 AgentTaskKind.SUMMARIZE -> startSummarize(tab.id, clean)
                 AgentTaskKind.SOLVE_QUIZ -> startSolveQuiz(tab.id, clean)
                 AgentTaskKind.MULTI_RESEARCH -> startMultiTabResearch(clean)
@@ -283,7 +290,11 @@ class AgentOrchestrator(
     fun quizProvider(): String {
         val config = browser.modelStore.candidatesForRole(browser.state.value.settings, 2).firstOrNull()
             ?: return "Pilih model"
-        return if (LocalModelCatalog.isLocalModelId(config.id)) "Lokal" else "Cloud · ${config.name}"
+        return when {
+            LocalModelCatalog.isLocalModelId(config.id) -> "Lokal"
+            config.endpoint.endsWith("/browtic/v1/chat/completions") -> "Laptop · ${config.name}"
+            else -> "Cloud · ${config.name}"
+        }
     }
 
     fun startSolveQuiz(
@@ -391,7 +402,7 @@ class AgentOrchestrator(
         job.start()
     }
 
-    fun startAutopilot(tabId: Int, goal: String) {
+    fun startAutopilot(tabId: Int, goal: String, backup: String? = null) {
         val tab = browser.getTabById(tabId) ?: return
         if (browser.isIncognito || jobs[tabId]?.isActive == true) return
         val lang = learnUserLanguage(goal)
@@ -407,6 +418,11 @@ class AgentOrchestrator(
             val clickedIds = mutableSetOf<Int>()
             var typedSearch = false
             var invalidReplies = 0
+            var inference: Job? = null
+            val run = NavigationRun()
+            var direct = AgentActionParser.directAddress(goal)
+            val initial = Domains.preferred(goal)
+            val profile = browser.state.value.profile
             var lastSig = ""
             var repeatCount = 0
 
@@ -429,54 +445,156 @@ class AgentOrchestrator(
                 }
             }
 
-            suspend fun consumeReply(reply: String?) {
-                val cleanReply = reply?.trim().orEmpty()
-                if (cleanReply.isEmpty()) return
-                userInstructions.add(cleanReply)
-                logs.add(AgentStepLog(logs.size, "Arahan pengguna", cleanReply.take(80)))
-                // If user gave a direct HTTPS URL, jump straight there immediately!
-                val urlMatch = Regex("https://\\S+").find(cleanReply)
-                if (urlMatch != null) {
-                    val targetUrl = urlMatch.value.trimEnd('.', ',', ')')
-                    if (BrowserController.isSafeWebUrl(targetUrl)) {
-                        updateSession(tabId, tab.title, AgentTaskKind.AUTOPILOT, "Membuka ${Uri.parse(targetUrl).host}…", logs.size, maxSteps)
-                        browser.loadUrlInTab(tab, targetUrl)
-                        awaitDomInteractive(tab, 4000)
+            fun open(url: String) {
+                val host = Domains.host(url) ?: return
+                typedSearch = false
+                clickedIds.clear()
+                repeatCount = 0
+                lastSig = ""
+                updateSession(tabId, tab.title, AgentTaskKind.AUTOPILOT, "Membuka $host", logs.size, maxSteps)
+                logs.add(AgentStepLog(logs.size, "Navigasi", "Buka $host"))
+                browser.loadUrlInTab(tab, url)
+            }
+
+            fun consumeReply(reply: String?) {
+                if (reply.isNullOrBlank()) return
+                val old = Domains.host(tab.url)
+                val replacement = Domains.replacement(reply, old)
+                val obsolete = inference
+                if (replacement != null) {
+                    run.correct(replacement, old)
+                    if (direct != null) direct = replacement
+                    userInstructions.clear()
+                    logs.clear()
+                    invalidReplies = 0
+                    tab.webView?.stopLoading()
+                    open(replacement)
+                } else {
+                    run.revise()
+                    userInstructions.add(reply)
+                    if (Domains.changeRequested(reply) && Regex("(?i)domain|situs|website").containsMatchIn(reply)) {
+                        tab.loadProblem = LoadProblem.UNREACHABLE
                     }
                 }
+                obsolete?.cancel()
+            }
+
+            suspend fun pause(reason: String): String? {
+                pauseForUser(tabId, reason)
+                return awaitResume(tabId)
+            }
+
+            suspend fun recover(problem: LoadProblem) {
+                val host = Domains.host(tab.url) ?: return
+                val revision = run.revision
+                val key = profile to host
+                val offline = problem == LoadProblem.UNREACHABLE && runCatching {
+                    context.getSystemService(android.net.ConnectivityManager::class.java)?.activeNetwork == null
+                }.getOrDefault(false)
+                val cause = if (offline) LoadProblem.OFFLINE else problem
+                val decision = run.failure(host, cause)
+                if (decision == NavigationRun.ROOT && direct != null) {
+                    pause("Halaman tidak ditemukan di $host. Berikan alamat lengkap yang baru atau buka manual.")
+                    return
+                }
+                if (decision == NavigationRun.ROOT) {
+                    open("https://$host")
+                    return
+                }
+                if (decision == NavigationRun.ALTERNATE) {
+                    confirmedRoutes.entries.removeAll { it.key.first == profile && Domains.host(it.value) == host }
+                    val trusted = listOfNotNull(backup, confirmedRoutes[key]).firstOrNull {
+                        Domains.host(it) != host && run.allows(it)
+                    }
+                    if (trusted != null) {
+                        run.correct(trusted, host)
+                        open(trusted)
+                        return
+                    }
+                    val brand = Domains.brand(host)
+                    if (brand != null && (initial == null || goal.contains(brand, true)) &&
+                        !Regex("""(?i)login|masuk|bank|bayar|sandi|password|akun|lms|portal|admin|private""").containsMatchIn(goal)) {
+                        updateSession(tabId, tab.title, AgentTaskKind.AUTOPILOT, "Mencari alamat alternatif untuk $brand", logs.size, maxSteps)
+                        val links = discover("$brand situs terbaru").map { it.second }
+                        if (revision != run.revision || !tab.alive || _state.value.sessions[tabId]?.isPaused == true) return
+                        val candidate = run.alternative(host, links)
+                        if (candidate != null) {
+                            val reply = pause("$host gagal. Hasil pencarian menyarankan $candidate. Kepemilikan belum terverifikasi. Ketuk Lanjutkan untuk membuka atau ketik alamat lain.")
+                            if (revision != run.revision) return
+                            if (reply.isNullOrBlank()) {
+                                run.correct(candidate, host)
+                                open(candidate)
+                            } else consumeReply(reply)
+                            return
+                        }
+                    }
+                }
+                if (revision != run.revision) return
+                val reply = pause("${cause.label} di $host. Ketik domain pengganti atau buka halaman secara manual lalu lanjutkan.")
+                if (revision != run.revision) return
+                if (reply != null) consumeReply(reply)
             }
 
             try {
-                // Keep agentic navigation silent in browser history!
                 tab.suppressHistory = true
-
-                // Silent target discovery when launched from Home: NO visible search tab, NO history entry!
-                if (tab.url.isEmpty()) {
-                    updateSession(tabId, goal.take(28), AgentTaskKind.AUTOPILOT, "Menemukan situs tujuan…", 0, maxSteps)
+                tab.navigationAllowed = run::allows
+                corrections[tabId] = { consumeReply(it) }
+                updateSession(tabId, tab.title, AgentTaskKind.AUTOPILOT, "Menemukan tujuan", 0, maxSteps)
+                val destination = direct ?: initial
+                if (destination != null) {
+                    open(destination)
+                } else if (tab.url.isEmpty()) {
+                    val revision = run.revision
                     val resolved = resolveTargetUrlSilently(goal)
-                    val startUrl = resolved ?: buildFastInitialUrl(goal)
-                    val hostLabel = runCatching { Uri.parse(startUrl).host }.getOrNull() ?: startUrl.take(36)
-                    updateSession(tabId, goal.take(28), AgentTaskKind.AUTOPILOT, "Membuka $hostLabel…", 0, maxSteps)
-                    logs.add(AgentStepLog(0, if (resolved != null) "Temukan situs senyap" else "Mulai cepat", "navigate $startUrl"))
-                    browser.loadUrlInTab(tab, startUrl)
-                    awaitDomInteractive(tab, 4000)
+                    if (run.revision == revision && _state.value.sessions[tabId]?.isPaused != true) {
+                        val start = resolved ?: buildFastInitialUrl(goal)
+                        open(confirmedRoutes[profile to Domains.host(start)] ?: start)
+                    }
                 }
-
-                for (step in 1..maxSteps) {
+                var step = 0
+                var missing = 0
+                var lastEpoch = -1L
+                var turns = 0
+                while (step < maxSteps && ++turns <= maxSteps * 3 + 6) {
                     if (!tab.alive) break
                     if (_state.value.sessions[tabId]?.isPaused == true) {
                         consumeReply(awaitResume(tabId))
-                    }
-                    awaitDomInteractive(tab, 3200)
-
-                    updateSession(tabId, tab.title, AgentTaskKind.AUTOPILOT, "Langkah $step · Menganalisis…", step, maxSteps)
-                    val observedUrl = tab.url
-                    val obs = evalDom(tab, "observe", JSONObject())
-                    if (obs == null) {
-                        delay(400)
                         continue
                     }
-
+                    val revision = run.revision
+                    awaitDomInteractive(tab, 5500)
+                    if (revision != run.revision || _state.value.sessions[tabId]?.isPaused == true) continue
+                    val observedUrl = tab.url
+                    val epoch = tab.navigationEpoch
+                    if (epoch != lastEpoch) {
+                        clickedIds.clear()
+                        typedSearch = false
+                        lastEpoch = epoch
+                    }
+                    val problem = tab.loadProblem ?: when {
+                        tab.isLoading && tab.progress < 45 -> LoadProblem.UNREACHABLE
+                        !run.allows(observedUrl) -> LoadProblem.MANUAL
+                        else -> null
+                    }
+                    if (problem != null) {
+                        recover(problem)
+                        continue
+                    }
+                    val obs = evalDom(tab, "observe", JSONObject())
+                    if (obs?.optBoolean("networkError") == true) {
+                        if (revision == run.revision && epoch == tab.navigationEpoch) recover(LoadProblem.UNREACHABLE)
+                        continue
+                    }
+                    if (revision != run.revision || epoch != tab.navigationEpoch || tab.loadProblem != null) continue
+                    if (obs == null || Domains.host(obs.optString("url")) != Domains.host(observedUrl) ||
+                        (obs.optString("text").isBlank() && obs.optJSONArray("elements")?.length() == 0)) {
+                        if (++missing >= 3) {
+                            missing = 0
+                            recover(LoadProblem.MANUAL)
+                        } else delay(250)
+                        continue
+                    }
+                    missing = 0
                     val blocker = obs.optJSONObject("blocker")
                     if (blocker != null) {
                         pauseForUser(tabId, blocker.optString("message", "Diperlukan interaksi manual."))
@@ -492,14 +610,49 @@ class AgentOrchestrator(
                         break
                     }
 
+                    val currentHost = Domains.host(observedUrl) ?: continue
+                    val originalHost = initial?.let(Domains::host)
+                    if (currentHost == run.preferredHost && originalHost != null && Domains.compatible(originalHost, currentHost)) {
+                        confirmedRoutes[profile to originalHost] = "https://$currentHost"
+                    }
+                    val requested = direct
+                    if (requested != null && currentHost == (run.preferredHost ?: Domains.host(requested)) &&
+                        (run.preferredHost != null || Uri.parse(requested).path.orEmpty().trimEnd('/') ==
+                            Uri.parse(observedUrl).path.orEmpty().trimEnd('/'))) {
+                        val msg = "Halaman $currentHost terbuka."
+                        updateAssistantMessage(assistantId, msg, listOf(obs.optString("url")), working = false)
+                        browser.showToast(msg)
+                        break
+                    }
+                    if (requested != null) {
+                        consumeReply(pause("Alamat tujuan berubah di $currentHost. Periksa halaman atau masukkan alamat pengganti."))
+                        continue
+                    }
+                    step++
+                    updateSession(tabId, tab.title, AgentTaskKind.AUTOPILOT, "Langkah $step · Menganalisis", step, maxSteps)
+                    val task = run.preferredHost?.let { Domains.replaceGoal(goal, it) } ?: goal
                     val fast = if (userInstructions.isEmpty() && repeatCount == 0) {
-                        AgentActionParser.tryFastPathAutopilotAction(goal, obs, clickedIds, typedSearch)
+                        AgentActionParser.tryFastPathAutopilotAction(task, obs, clickedIds, typedSearch)
                     } else null
                     val parsed = if (fast != null) {
                         updateSessionTelemetry(tabId, AiCallTelemetry("Aksi cepat", "0 ms", stage = "Langsung"))
                         fast
                     } else {
-                        val reply = askNextAutopilotAction(tabId, goal, lang, obs, logs, userInstructions, repeatCount)
+                        val reply = supervisorScope {
+                            val pending = async {
+                                askNextAutopilotAction(tabId, task, lang, obs, logs,
+                                    userInstructions + listOfNotNull(run.hint().takeIf { it.isNotBlank() }), repeatCount)
+                            }
+                            inference = pending
+                            try {
+                                pending.await()
+                            } catch (e: Exception) {
+                                if (run.revision != revision) "" else throw e
+                            } finally {
+                                inference = null
+                            }
+                        }
+                        if (run.revision != revision || epoch != tab.navigationEpoch || tab.loadProblem != null || _state.value.sessions[tabId]?.isPaused == true) continue
                         val p = AgentActionParser.parseAction(reply)
                         if (p == null) {
                             if (++invalidReplies >= 2) {
@@ -513,21 +666,30 @@ class AgentOrchestrator(
                         p
                     }
 
-                    if (tab.url != observedUrl || _state.value.sessions[tabId]?.isPaused == true) continue
-                    val sig = when (parsed) {
-                        is ParsedAgentAction.Click -> "click:${parsed.id}:${tab.url}"
-                        is ParsedAgentAction.TypeText -> "type:${parsed.id}:${parsed.text}"
-                        is ParsedAgentAction.Navigate -> "nav:${parsed.url}"
-                        is ParsedAgentAction.Scroll -> "scroll:${parsed.direction}:${obs.optInt("scrollY")}"
-                        else -> "${parsed::class.simpleName}:$step"
+                    if (tab.url != observedUrl || epoch != tab.navigationEpoch || revision != run.revision || tab.loadProblem != null || _state.value.sessions[tabId]?.isPaused == true) continue
+                    val link = when (parsed) {
+                        is ParsedAgentAction.Navigate -> parsed.url
+                        is ParsedAgentAction.Click -> obs.optJSONArray("elements")?.objects()
+                            ?.find { it.optInt("id") == parsed.id }?.optString("href")?.takeIf { it.isNotBlank() }
+                        else -> null
                     }
+                    if (link != null && !run.allows(link)) {
+                        repeatCount++
+                        if (run.rejectAgain()) {
+                            consumeReply(pause("Agen mengusulkan domain yang sudah ditolak. Beri alamat baru atau lanjutkan di sini."))
+                            run.resume()
+                        }
+                        continue
+                    }
+                    val sig = NavigationSignature.of(parsed, obs, observedUrl)
                     if (sig == lastSig) repeatCount++ else { repeatCount = 0; lastSig = sig }
-                    if (repeatCount >= 3) {
-                        pauseForUser(tabId, "Agen mengulangi langkah yang sama. Berikan arahan lanjutan atau ketuk Lanjutkan.")
-                        consumeReply(awaitResume(tabId))
+                    if (!run.checkpoint(sig)) {
+                        consumeReply(pause("Tidak ada kemajuan. Ketik alamat baru untuk melanjutkan tugas yang sama."))
+                        run.resume()
                         repeatCount = 0
                         continue
                     }
+                    run.accepted()
 
                     when (parsed) {
                         is ParsedAgentAction.Navigate -> {
@@ -601,7 +763,12 @@ class AgentOrchestrator(
                 updateAssistantMessage(assistantId, err, tab.url.takeIf { it.isNotEmpty() }?.let { listOf(it) } ?: emptyList(), working = false)
                 browser.showToast(err)
             } finally {
-                tab.suppressHistory = false
+                if (jobs[tabId] === coroutineContext[Job] || jobs[tabId] == null) {
+                    tab.suppressHistory = false
+                    tab.navigationAllowed = null
+                    corrections.remove(tabId)
+                }
+                run.close()
                 if (_state.value.chatMessages.any { it.id == assistantId && it.isWorking }) {
                     updateAssistantMessage(assistantId, "Navigasi berhenti sebelum tujuan terverifikasi.", emptyList(), working = false)
                 }
@@ -693,25 +860,18 @@ class AgentOrchestrator(
         }
     }
 
-    /** Silently discovers the best target HTTPS URL over HTTP without opening a search tab or recording history. */
-    private suspend fun resolveTargetUrlSilently(goal: String): String? = withContext(Dispatchers.IO) {
-        val urlMatch = Regex("https://\\S+").find(goal)
-        if (urlMatch != null) return@withContext urlMatch.value.trimEnd('.', ',', ')')
+    private suspend fun resolveTargetUrlSilently(goal: String): String? {
+        Domains.preferred(goal)?.let { return it }
+        return AgentActionParser.pickBestSilentTarget(goal, discover(goal))
+    }
 
-        val bareDomain = Regex("\\b([a-z0-9-]+\\.(?:com|id|org|net|io|tv|cloud|me|gg|ac\\.id|co\\.id))\\b", RegexOption.IGNORE_CASE).find(goal)
-        if (bareDomain != null) return@withContext "https://${bareDomain.value}"
-        val query = if (goal.contains("otakudesu", ignoreCase = true)) {
-            val cleaned = goal.replace(Regex("(?i)\\b(download|unduh|di web|di|web|anime)\\b"), " ").trim()
-            "otakudesu $cleaned"
-        } else {
-            goal.replace(Regex("(?i)\\b(buka|download|unduh|di web|tolong|saya|aku)\\b"), " ").replace(Regex("\\s+"), " ").trim()
-        }
-
+    private suspend fun discover(goal: String): List<Pair<String, String>> = withContext(Dispatchers.IO) {
+        val query = goal.replace(Regex("""(?i)\b(buka|download|unduh|di web|tolong|saya|aku)\b"""), " ").trim()
         val searchResult = runCatching {
             val endpoint = "https://html.duckduckgo.com/html/?q=${Uri.encode(query.ifBlank { goal })}"
             val conn = (java.net.URL(endpoint).openConnection() as javax.net.ssl.HttpsURLConnection).apply {
-                connectTimeout = 7_000
-                readTimeout = 7_000
+                connectTimeout = 3_500
+                readTimeout = 3_500
                 instanceFollowRedirects = true
                 setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36")
             }
@@ -727,16 +887,13 @@ class AgentOrchestrator(
                         }
                         sb.toString()
                     }
-                    val targets = AgentActionParser.extractDuckDuckGoTargets(html)
-                    AgentActionParser.pickBestSilentTarget(goal, targets)
-                } else null
+                    AgentActionParser.extractDuckDuckGoTargets(html)
+                } else emptyList()
             } finally {
-                runCatching { conn.disconnect() }
+                conn.disconnect()
             }
-        }.getOrNull()
-
-        if (searchResult != null && BrowserController.isSafeWebUrl(searchResult)) return@withContext searchResult
-        null
+        }
+        searchResult.getOrDefault(emptyList())
     }
 
     private fun buildFastInitialUrl(goal: String): String {
@@ -792,7 +949,7 @@ class AgentOrchestrator(
     private suspend fun awaitDomInteractive(tab: BrowserTab, maxWaitMs: Long) {
         val start = System.currentTimeMillis()
         while (System.currentTimeMillis() - start < maxWaitMs && tab.alive) {
-            if (!tab.isLoading && tab.progress >= 75) return
+            if (tab.loadProblem != null || (!tab.isLoading && tab.progress >= 75)) return
             if (tab.progress >= 45) {
                 val state = evalDom(tab, "ready", JSONObject())?.optString("state")
                 if (state == "interactive" || state == "complete") return
@@ -804,9 +961,10 @@ class AgentOrchestrator(
     fun togglePause(tabId: Int) {
         val current = _state.value.sessions[tabId] ?: return
         if (current.isPaused) {
-            resumeSignals.remove(tabId)?.complete(null)
+            val waiting = resumeSignals.remove(tabId)
             _state.update { it.copy(sessions = it.sessions + (tabId to current.copy(isPaused = false, pausedReason = null, status = "Melanjutkan…"))) }
             browser.updateTabAgentBadge(tabId, TabAgentBadge(true, false, current.kind, "Berjalan"))
+            waiting?.complete(null)
         } else {
             _state.update { it.copy(sessions = it.sessions + (tabId to current.copy(isPaused = true, pausedReason = "Dijeda. Ketuk Lanjutkan atau balas instruksi di bawah.", status = "Dijeda"))) }
             browser.updateTabAgentBadge(tabId, TabAgentBadge(true, true, current.kind, "Dijeda"))
@@ -822,7 +980,7 @@ class AgentOrchestrator(
             return
         }
         val current = _state.value.sessions[tabId] ?: return
-        if (current.pausedReason?.contains("login", ignoreCase = true) == true ||
+        if ((current.pausedReason?.contains("login", ignoreCase = true) == true && Domains.preferred(clean) == null) ||
             Regex("""(?i)\b(pw|password|sandi|pass|otp|pin|nim|cvv)\b""").containsMatchIn(clean)) {
             browser.showToast("Masuk langsung di halaman lalu ketuk Lanjutkan.")
             return
@@ -834,13 +992,20 @@ class AgentOrchestrator(
             )
         }
         browser.updateTabAgentBadge(tabId, TabAgentBadge(true, false, current.kind, "Berjalan"))
-        resumeSignals.remove(tabId)?.complete(clean)
+        val signal = resumeSignals.remove(tabId)
+        val correction = corrections[tabId]
+        if (correction != null) {
+            correction(clean)
+            signal?.complete(null)
+        } else signal?.complete(clean)
         syncForegroundNotification()
     }
 
     fun stopTab(tabId: Int, silent: Boolean = false) {
         resumeSignals.remove(tabId)?.cancel()
         jobs.remove(tabId)?.cancel()
+        corrections.remove(tabId)
+        browser.getTabById(tabId)?.let { it.navigationAllowed = null; it.suppressHistory = false }
         clearSession(tabId)
         browser.getTabById(tabId)?.let { tab ->
             scope.launch { evalDom(tab, "clear_visuals", JSONObject()) }

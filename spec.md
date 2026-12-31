@@ -18,6 +18,8 @@ Kontrak target untuk pembangunan ulang Android. Untuk status, urutan, dan perint
 
 ## U. Tombol AI, fokus dan kontrol
 
+**Alpha 2.** `AgentActivity` adalah layar Flutter internal dari ikon ✨ di bilah alamat atau menu. `Main` memvalidasi identitas tab dan revisi untuk tugas baru. HUD juga menerima koreksi selama navigasi. Panel Flutter belum menggantikan seluruh UI Compose. Tes widget mencakup cadangan, koreksi dan batas soal.
+
 **Alpha 1.** `ui/components/QuizControls.kt` dan `ui/BrowticApp.kt` menempatkan aksi pada bilah tersendiri agar tombol perintah tetap tersedia. Ketuk ringkasan untuk pengaturan. Awal penggunaan cloud dari bilah memerlukan konfirmasi. Jika deteksi terlambat, buka menu Kerjakan soal. U1 adalah tes DOM desktop. IME Android belum diuji.
 
 **Ada** · `ui/components/BrowserTopBar.kt` → `onAiClick`, `ui/BrowticApp.kt` → `AndroidView` dan `AppOverlay`, `ui/components/AgentHudOverlay.kt`, `ui/screens/AddressOverlay.kt`, `data/BrowserPrefs.kt`. Periksa juga `browser/BrowserController.kt` → `onPageFinished` dan `agent_dom.js` → `cleanAds`.
@@ -123,6 +125,14 @@ Untuk isian teks, `optionIds` kosong dan `text` wajib. Untuk `needs_review`, kos
 
 ## N. Navigasi cepat
 
+**N4 · Alpha 2.** `BrowserController` mengumpulkan kegagalan frame utama. `NavigationRun` memberi ID lokal pada host dan aksi untuk `core/src/lib.rs`. Tidak ada URL, cookie, kredensial atau isi tugas di JNI. Rust menyimpan status selama satu tugas dan membersihkannya saat berakhir. Dua aksi identik diizinkan. Upaya ketiga menjeda tugas walau diselingi aksi lain. Dua usulan kembali ke alamat terlarang juga memicu jeda.
+
+- Koreksi di HUD atau panel ✨ menerima nama domain tanpa skema, termasuk `.host`. Contoh `buka otakudesu.host bukan otakudesu.cloud`. Pengujian hanya memakai nama sebagai string. Domain tersebut tidak diverifikasi. Koreksi membatalkan inferensi sebelumnya, menaikkan revisi dan memblokir host yang diganti. Pemeriksaan dilakukan sebelum eksekusi dan saat perpindahan WebView.
+- Jika koneksi ke situs gagal, karantina host. Utamakan domain cadangan yang dimasukkan pengguna atau pasangan alamat yang berhasil dimuat pada profil aktif selama sesi. Pencarian alternatif terbatas memakai nama situs publik dan menyarankan nama yang sama dengan akhiran domain lain. Minta konfirmasi untuk kandidat dari pencarian. Kesamaan nama tidak membuktikan kepemilikan. Tanpa bukti atau kandidat, jeda.
+- Kegagalan subresource tidak memicu penggantian situs. Path 404 dalam navigasi bertahap dapat kembali ke akar sekali. Untuk alamat langsung yang tidak ditemukan, minta koreksi. Masalah login, pembatasan akses, TLS dan koneksi perangkat yang hilang memerlukan tindakan manual. Tujuan navigasi kompleks masih bergantung pada penilaian model.
+- Bukti awal di `NavigationRunTest.kt`, `core/src/lib.rs` dan tes Playwright N2. Belum ada pengukuran WebView Android untuk pembatalan inferensi dan redirect bersamaan.
+
+
 **Alpha 1.** `AgentActionParser.directAddress` untuk alamat sederhana dan `routePrompt` untuk Turbo. Aksi DOM memeriksa hasil dan menunggu indikasi perubahan saat diperlukan. Dua keluaran tidak valid menjeda agen. Verifikasi tujuan semantik, cache, ukuran latensi dan tab tugas masih perlu dikerjakan.
 
 **Ada** · `agent/AgentOrchestrator.kt` → `startAutopilot`, `resolveTargetUrlSilently`, `awaitDomInteractive`, `askNextAutopilotAction`. `agent/AgentActionParser.kt` → `tryFastPathAutopilotAction`. `agent_dom.js` → `observeDom`, `performAct`. `browser/BrowserController.kt` mengelola lifecycle. Di v0.8, `watchAgent` hanya mengendalikan pemilihan tab pada sebagian alur. Menghilangkan animasi saja belum menghilangkan latensi.
@@ -161,7 +171,7 @@ Pisahkan trafik situs, pencarian dan inferensi. Jangan beralih dari lokal ke clo
 
 ## H. Shared AI dan Windows
 
-**Target** · Pixel 7 menyimpan browser, sesi login, izin dan verifikasi. HP ProBook 445 G8 menyediakan inferensi melalui Wi-Fi lokal. Laptop bersifat opsional. Belum ada host di repo dan belum ada hasil pengukuran antarperangkat.
+**Target** · Pixel 7 menyimpan browser, sesi login, izin dan verifikasi. HP ProBook 445 G8 menyediakan inferensi melalui Wi-Fi lokal. Laptop bersifat opsional. Alpha 2 menyertakan prototipe HTTPS `shared/host.cjs`. Baca [cara pakai](shared/README.md). Endpoint `/browtic/v1/chat/completions` ditandai Laptop. Jika terpilih pertama, penyedia cadangan disaring. Server menggunakan Node dan Zod agar TLS dan streaming dapat diuji dengan dependensi yang sudah tersedia. Model lokal perlu disediakan terpisah. Belum ada pairing QR, daftar perangkat, aplikasi Windows penuh atau hasil pengukuran antarperangkat.
 
 1. Prototipe layanan Windows kecil terlebih dahulu. Evaluasi [llama.cpp](https://github.com/ggml-org/llama.cpp) di loopback. Pasangkan aplikasi melalui QR sekali pakai dengan verifikasi identitas kedua sisi, koneksi terenkripsi dan daftar perangkat yang dapat dicabut. Gunakan implementasi TLS terpelihara. Jangan menonaktifkan pemeriksaan sertifikat atau `usesCleartextTraffic=false`. [Panduan Android](https://developer.android.com/privacy-and-security/risks/cleartext-communications).
 2. Negosiasi versi protokol dan kemampuan. Kirim hanya paket tersanitasi yang dipilih dan ID permintaan sementara. Host menerima `capabilities`, `infer` dan `cancel`. Tidak ada akses umum ke tab, cookie atau kendali perangkat. Verifikasi jawaban di HP berdasarkan run dan revisi. Saat Wi-Fi putus, hentikan permintaan lama, simpan progres dan lanjut sesuai L1 tanpa menulis dua kali.
@@ -169,6 +179,8 @@ Pisahkan trafik situs, pencarian dan inferensi. Jangan beralih dari lokal ke clo
 4. Setelah Android stabil, nilai desktop lengkap untuk tugas publik terpisah. Mengirim URL hasil tidak memulihkan sesi privat. Jangan memindahkan cookie atau menjanjikan kelanjutan saat HP mati untuk tugas yang masih dijalankan HP. Jangan mengunci pilihan Rust/Kotlin Multiplatform sebelum prototipe perbandingan.
 
 ## V. Validasi dan rilis
+
+**Alpha 2.** Lihat bukti build dan batas pengujian di awal [plan.md](plan.md).
 
 **Alpha 1.** 28 tes JVM, dua skrip DOM dan 11 kontrak Playwright. S2, M3, Q4 dan Q5 melengkapi tujuh kasus lama. Tabel di bawah mencatat hasil historis v0.8. Semua kontrak dijalankan tanpa pengecualian pada alpha.
 

@@ -269,8 +269,8 @@ fun AgentHudOverlay(
                                 )
                             }
 
-                            if (session.isPaused) {
-                                var replyText by remember(session.tabId, session.pausedReason) { mutableStateOf("") }
+                            if (session.isPaused || session.kind == id.browtic.mobile.agent.AgentTaskKind.AUTOPILOT) {
+                                var replyText by remember(session.tabId) { mutableStateOf("") }
                                 val sendReply = {
                                     val clean = replyText.trim()
                                     if (clean.isNotEmpty()) {
@@ -299,7 +299,7 @@ fun AgentHudOverlay(
                                         Box(modifier = Modifier.weight(1f)) {
                                             if (replyText.isEmpty()) {
                                                 Text(
-                                                    "Beri arahan tanpa data login",
+                                                    "Arahan atau domain pengganti",
                                                     style = MaterialTheme.typography.bodyMedium,
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                     maxLines = 1,
@@ -339,7 +339,7 @@ fun AgentHudOverlay(
                                     }
                                 }
                                 Spacer(Modifier.height(6.dp))
-                                Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
+                                if (session.isPaused) Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
                                     FilledTonalButton(onClick = onTogglePause, shape = RoundedCornerShape(999.dp)) {
                                         Icon(Icons.Rounded.PlayArrow, null, Modifier.size(16.dp))
                                         Spacer(Modifier.width(6.dp))

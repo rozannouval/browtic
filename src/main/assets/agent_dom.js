@@ -406,6 +406,9 @@
     return {
       url: publicUrl(location.href),
       title: clean(document.title),
+      networkError: location.protocol === 'chrome-error:' ||
+        (!!document.querySelector('#main-frame-error, #errorPageContainer') &&
+          /\b(?:ERR_(?:NAME_NOT_RESOLVED|CONNECTION_REFUSED|CONNECTION_TIMED_OUT|TOO_MANY_REDIRECTS)|DNS_PROBE_FINISHED_NXDOMAIN)\b/i.test(document.body?.innerText || '')),
       readyState: document.readyState,
       scrollY: Math.round(window.scrollY || 0),
       scrollHeight: Math.round(document.documentElement.scrollHeight || 0),

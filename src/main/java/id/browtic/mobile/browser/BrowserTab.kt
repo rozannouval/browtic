@@ -51,6 +51,10 @@ class BrowserTab(
 ) {
     val isHome: Boolean get() = url.isEmpty()
 
+    internal var loadProblem: id.browtic.mobile.agent.LoadProblem? = null
+    internal var navigationEpoch = 0L
+    internal var navigationAllowed: ((String) -> Boolean)? = null
+
     fun toUi(faviconFallback: Bitmap? = null): BrowserTabUi = BrowserTabUi(
         id = id,
         url = url,

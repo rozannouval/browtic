@@ -149,7 +149,7 @@ object AgentActionParser {
             )
         }
 
-        val hasDomainOrUrl = Regex("(https?://\\S+|\\b[a-z0-9-]+\\.(com|id|org|net|io|tv|cloud|me|gg|ac\\.id|co\\.id)\\b|\\b(otakudesu|youtube|tiktok|tokopedia|shopee|github|wikipedia|lms|classroom|gdrive|scholar|arxiv)\\b)")
+        val hasDomainOrUrl = Domains.preferred(trimmed) != null || Regex("(https?://\\S+|\\b[a-z0-9-]+\\.(com|id|org|net|io|tv|cloud|me|gg|ac\\.id|co\\.id)\\b|\\b(otakudesu|youtube|tiktok|tokopedia|shopee|github|wikipedia|lms|classroom|gdrive|scholar|arxiv)\\b)")
             .containsMatchIn(lower)
         val hasBrowserVerb = Regex("\\b(buka|download|unduh|nonton|tonton|putar|klik|tap|login|masuk ke|kunjungi|di web|di situs|open|navigate|go to|click|visit)\\b")
             .containsMatchIn(lower)

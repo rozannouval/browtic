@@ -1,12 +1,12 @@
 # Browtic · Rencana v0.9
 
-**Mulai di sini · Android 0.9.0-alpha.1 · 31 Desember 2026.** Perubahan lokal di atas `main`, `6edce7f` (tag `v0.8`, kode 9). Build debug ARM64 `id.browtic.mobile.preview`, kode 10, label Browtic Preview. Data terpisah. Branch dan rilis GitHub belum dibuat. Bagian setelah ringkasan ini adalah sasaran produk.
+**Mulai di sini · Android 0.9.0-alpha.2 · 31 Desember 2026.** Basis `main` pada `6405e90` (alpha.1). Perubahan di working tree. Paket debug ARM64 `id.browtic.mobile.preview` kode 11. Tanda tangan sama dengan alpha.1. APK `Browtic-0.9.0-alpha.2.apk` ada di root dan diabaikan Git. Setelah blok ini, perlakukan roadmap sebagai target.
 
-**Sudah ada.** ✨ Isi soal pada bilah di bawah alamat atau lewat menu. Halaman ini atau semua dari sini, maksimal N soal kosong lintas halaman, tanpa kirim akhir. `QuizRun.kt` memvalidasi ID dan membaca ulang jawaban. `agent_dom.js` memisahkan observasi dari pembersih iklan serta memberi label gambar. URL eksplisit bisa dibuka tanpa model dan Turbo tetap di navigasi jika instruksi ambigu. Detail implementasi di awal bagian terkait `spec.md`.
+**Sudah ada.** N memakai `core/src/lib.rs` lewat JNI untuk membatasi loop dan menolak host gagal. `agent/NavigationRun.kt` menangani koreksi dan `AgentOrchestrator.startAutopilot` menjalankan tugas. Panel ✨ Flutter di `agent_ui/lib/main.dart` mengatur tujuan, domain cadangan, koreksi aktif dan cakupan soal. Shell, jembatan WebView dan sebagian besar eksekusi tetap Kotlin. Tombol Isi soal cepat masih ada. H memiliki prototipe HTTPS [Shared AI](shared/README.md) dengan Node dan model terpisah di laptop.
 
-**Bukti.** 28/28 tes JVM, dua skrip DOM dan 11/11 kontrak Playwright lulus. Kelima kegagalan awal v0.8 sudah menjadi tes ketat. Uji Q5 memakai dua halaman demo dalam satu tab dan jawaban tetap. Ini menguji mekanisme, bukan akurasi AI. Belum ada bukti kinerja, IME Android atau akurasi model asli. Emulator Pixel 7 tidak muncul di ADB. Shared AI, penyimpanan progres setelah proses mati dan cache navigasi masih dalam rencana.
+**Bukti.** 34/34 JVM termasuk JNI sungguhan di Windows, 3/3 unit Rust, 3/3 widget Flutter, dua skrip DOM, 12/12 Playwright dan satu tes HTTPS lokal lulus. Gradle `testDebugUnitTest assembleDebug` berhasil. `apksigner` dan `zipalign` lulus. APK memuat `libapp.so`, `libflutter.so` dan `libbrowtic_core.so`. Nama domain kasus pengguna hanya data sintetis. Tidak ada perangkat di ADB. Belum teruji di Pixel 7, ProBook melalui Wi-Fi, atau dengan LLM nyata.
 
-**Berikutnya · U1 + Q5.** Uji di Pixel 7 dengan `Browtic-0.9.0-alpha.1.apk`. Coba Demo Soal tanpa API key, lalu input pencarian dalam tab dengan pemblokir aktif dan nonaktif. Cek fokus, ketikan dan rotasi, lalu bandingkan pengisian dan akurasi pada formulir berizin. Risiko utama lain ada pada perubahan DOM, gambar lintas asal dan batas konteks model lokal.
+**Berikutnya · N4 + U1.** Uji dua situs berizin dengan kegagalan DNS, redirect terlambat dan 403. Saat inferensi aktif, kirim koreksi domain di HUD lalu pastikan hasil lama tidak menimpa navigasi baru. Ukur waktu ketuk sampai hasil, cek keyboard, serta pembukaan/penutupan panel Flutter. Belum ada pemulihan setelah proses mati, pairing QR, aplikasi desktop penuh atau angka percepatan. Periksa juga kompatibilitas AndroidX Window di perangkat.
 
 **Hemat konteks.** `git status --short --branch` lalu `node tools/brief.cjs U Q`. Tanpa argumen tampilkan indeks. S privasi, U tampilan, R tugas, Q soal, M media, N navigasi, L model, H laptop, V validasi. Baca hanya simbol terkait dan perbarui blok ini setelah mengubah perilaku.
 
@@ -74,17 +74,23 @@ Pola arsitektur diadaptasi. Tidak ada salinan kode proyek pembanding. Sebelum me
 
 ## Menjalankan pemeriksaan
 
-Dari root repo di PowerShell, gunakan Node 20+ (diuji dengan 24), npm, JDK 17 dan Android SDK sesuai `build.gradle`. Kedua skrip lama memakai Edge di Windows. Set `BROWSER_PATH` ke berkas Chrome/Edge/Chromium jika lokasinya berbeda.
+Dari root repo di PowerShell, gunakan Node 20+ (diuji dengan 24), npm, JDK 17 dan Android SDK sesuai `build.gradle`. Siapkan Flutter 3.50.4 di `FLUTTER_ROOT`, Rust stable dengan target ARM64 Android dan NDK 28.2.13676358 di `ANDROID_HOME`. Kedua skrip lama memakai Edge di Windows. Set `BROWSER_PATH` ke berkas Chrome/Edge/Chromium jika lokasinya berbeda.
 
 ```powershell
+rustup target add aarch64-linux-android
+cargo test --locked --manifest-path core/Cargo.toml
+Push-Location agent_ui
+flutter pub get
+flutter test --no-pub
+Pop-Location
 npm.cmd ci --ignore-scripts
 npm.cmd test
 npm.cmd run test:target
 npm.cmd run test:target -- -g "[QM][12]"
-.\gradlew.bat testDebugUnitTest
+.\gradlew.bat testDebugUnitTest assembleDebug
 ```
 
-- `npm test` menjalankan dua skrip DOM lama dan proyek Playwright `baseline`. `test:target` menjalankan kontrak yang sama tanpa skrip lama. Keduanya ketat tanpa pengecualian. Hasil lokal ada di `build/playwright/` dan `build/test-results/testDebugUnitTest/`.
+- `npm test` menjalankan dua skrip DOM lama, tes HTTPS dengan keytool dari JDK dan proyek Playwright `baseline`. `test:target` menjalankan kontrak yang sama tanpa skrip lama. Keduanya ketat tanpa pengecualian. Hasil lokal ada di `build/playwright/` dan `build/test-results/testDebugUnitTest/`.
 - Saat akses jaringan terbatas dan cache lengkap, tambahkan `--offline` pada `npm ci`. Jika wrapper perlu mengunduh Gradle, gunakan distribusi lokal dengan versi yang sama. Contoh lingkungan uji ini memakai cache dependensi Gradle baca-saja dan direktori kerja sementara.
 
 ```powershell
@@ -94,7 +100,14 @@ $gradle = (Get-Item "$env:USERPROFILE\.gradle\wrapper\dists\gradle-9.7.1-bin\*\g
 & $gradle --offline --no-daemon --no-problems-report --max-workers=2 "-Pkotlin.compiler.execution.strategy=in-process" testDebugUnitTest assembleDebug
 ```
 
-Gunakan sesi PowerShell terpisah untuk contoh terakhir. Opsi `--no-problems-report` menghindari kegagalan penulisan HTML diagnostik Gradle pada lingkungan ini. Hasil APK ada di `build/outputs/apk/debug/`. Tes DOM memakai halaman lokal dan data sintetis. Tes JVM tidak membuka WebView Android. Untuk rilis, ikuti V di [spec.md](spec.md).
+Untuk Windows GNU bila MinGW eksternal gagal menautkan, gunakan linker bawaan Rust sebelum Cargo dan Gradle.
+
+```powershell
+$env:CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER = "$(rustc --print sysroot)\lib\rustlib\x86_64-pc-windows-gnu\bin\rust-lld.exe"
+$env:CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS = '-C linker-flavor=ld.lld'
+```
+
+Gunakan sesi PowerShell terpisah untuk contoh offline. Flutter memerlukan SDK yang cache-nya bisa ditulis. Di sesi ini SDK terpasang hanya bisa dibaca, sehingga kompilasi menggunakan salinan kerja sementara untuk alat dan cache. `gradle/agent.gradle` menyusun panel Flutter AOT dan library Rust sebelum packaging. Versi `window-java` mengikuti 1.2.0 dari embedding Flutter karena versi 1.5.0 tidak tersedia di cache. Modul inti Window menggunakan 1.5.0. Uji lagi pada perangkat lipat dan rotasi sebelum rilis. Opsi `--no-problems-report` menghindari kegagalan penulisan HTML diagnostik Gradle pada lingkungan ini. Hasil APK ada di `build/outputs/apk/debug/`. Tes DOM memakai halaman lokal dan data sintetis. Tes JVM tidak membuka WebView Android. Untuk rilis, ikuti V di [spec.md](spec.md).
 
 ## Serah terima
 

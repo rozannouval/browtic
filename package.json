@@ -2,9 +2,10 @@
   "name": "browtic-ui",
   "private": true,
   "scripts": {
-    "test": "node tests/questions.cjs && node tests/agent_dom.cjs && npm run test:baseline",
+    "test": "node tests/questions.cjs && node tests/agent_dom.cjs && node --test tests/shared.test.cjs && npm run test:baseline",
     "test:baseline": "playwright test -c tests/playwright.config.cjs --project=baseline",
     "test:target": "playwright test -c tests/playwright.config.cjs --project=target",
+    "shared": "node shared/host.cjs",
     "brief": "node tools/brief.cjs"
   },
   "devDependencies": {

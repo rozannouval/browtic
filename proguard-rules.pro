@@ -20,3 +20,6 @@
 # Suppress harmless warnings from optional JDK / Android platform references
 -dontwarn org.json.**
 -dontwarn java.lang.invoke.**
+
+-keep class id.browtic.mobile.agent.NativePolicy { *; }
+-keep class io.flutter.** { *; }

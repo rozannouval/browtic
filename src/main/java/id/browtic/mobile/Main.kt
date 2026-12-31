@@ -22,6 +22,9 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.mutableStateOf
 import id.browtic.mobile.agent.AgentOrchestrator
+import id.browtic.mobile.agent.AgentTaskKind
+import id.browtic.mobile.agent.Domains
+import id.browtic.mobile.agent.QuizOptions
 import id.browtic.mobile.browser.BrowserController
 import id.browtic.mobile.ui.AppOverlay
 import id.browtic.mobile.ui.BrowticApp
@@ -65,6 +68,43 @@ open class Main : ComponentActivity() {
                 browser.showToast("Browtic sekarang menjadi browser default.")
             }
         }
+    }
+
+    private val agentPanel = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val data = result.data ?: return@registerForActivityResult
+        if (result.resultCode != Activity.RESULT_OK || browser.isIncognito) return@registerForActivityResult
+        val tab = browser.getTabById(data.getIntExtra("tab", -1)) ?: return@registerForActivityResult
+        val kind = data.getStringExtra("kind")
+        if (tab.id != browser.state.value.activeTabId ||
+            (kind != "correct" && tab.navigationEpoch != data.getLongExtra("epoch", -1))) {
+            browser.showToast("Halaman berubah. Buka panel lagi.")
+            return@registerForActivityResult
+        }
+        val goal = data.getStringExtra("goal").orEmpty()
+        when (kind) {
+            "quiz" -> agent.startSolveQuiz(tab.id, options = QuizOptions(
+                data.getStringExtra("all") == "true", data.getStringExtra("limit")?.toIntOrNull()
+            ))
+            "correct" -> if (agent.state.value.sessions[tab.id]?.kind == AgentTaskKind.AUTOPILOT) {
+                agent.resumeWithUserReply(tab.id, goal)
+            } else browser.showToast("Tugas sebelumnya sudah berakhir.")
+            "navigate" -> agent.submitPrompt(goal, tab.id, data.getStringExtra("backup"), navigationOnly = true)
+        }
+    }
+
+    private fun openAgentPanel() {
+        if (browser.isIncognito) return
+        val tab = browser.getActiveTab() ?: return
+        val session = agent.state.value.sessions[tab.id]
+        if (session != null && session.kind != AgentTaskKind.AUTOPILOT) {
+            browser.showToast("Selesaikan tugas di tab ini dahulu.")
+            return
+        }
+        agentPanel.launch(Intent(this, AgentActivity::class.java)
+            .putExtra("tab", tab.id).putExtra("epoch", tab.navigationEpoch)
+            .putExtra("host", Domains.host(tab.url))
+            .putExtra("provider", if (tab.url.startsWith("https://demo.invalid/")) "Demo lokal" else agent.quizProvider())
+            .putExtra("running", (session != null).toString()))
     }
 
     private val stabilityHandler = Handler(Looper.getMainLooper())
@@ -129,6 +169,7 @@ open class Main : ComponentActivity() {
             BrowticApp(
                 browser = browser,
                 agent = agent,
+                onAgentPanel = ::openAgentPanel,
                 externalOverlayRequest = externalOverlayRequest.value,
                 onClearOverlayRequest = { externalOverlayRequest.value = null },
                 voiceText = voiceTextState.value,
